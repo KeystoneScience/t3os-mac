@@ -1,3 +1,22 @@
+# T3 OS for the M4 Mac mini
+
+**Work in progress.** This unofficial port aims to make [T3 OS](https://github.com/pingdotgg/t3os)
+usable on the M4 Mac mini. There is no working Mac installer or boot image yet.
+
+The first goal is to run the agent environment inside an existing Ubuntu Server 26.04
+ARM64 virtual machine. Native boot on Apple Silicon is a separate, later milestone.
+[Gravity Linux](https://github.com/GravityLinux/installer) is a reference for that work.
+
+The port starts from [v0.0.4](https://github.com/pingdotgg/t3os/commit/dcbf1566c10c0ebd4874b773055e65405cc8fd53).
+The [MIT license](LICENSE) and original attribution apply. See [Contributing](CONTRIBUTING.md)
+to report a problem or help with the port.
+
+> [!WARNING]
+> The original PC installer can erase a disk. Do not follow the PC setup instructions on a Mac.
+
+<details>
+<summary>Original T3 OS documentation for x86 PCs</summary>
+
 <img src="docs/header.svg" alt="t3os" width="100%">
 
 ## t3os is not for you.
@@ -327,3 +346,5 @@ Ubuntu and a file of packages from Ubuntu, GitHub and Tailscale, which comes wit
 release. Your PC downloads Claude Code, Codex, Chrome and the other tools from
 their makers. Their terms apply to you. Ubuntu is a trademark of Canonical. t3os is
 not made or endorsed by Canonical, Anthropic, OpenAI, Google or Tailscale.
+
+</details>

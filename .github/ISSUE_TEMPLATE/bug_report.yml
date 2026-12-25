@@ -1,69 +1,44 @@
 name: Bug report
-description: A build, an install or a box does not work.
+description: Report a reproducible problem with the M4 Mac mini port.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        This is public. Do not paste passwords, keys, your Wi-Fi name, `build.env`, or files from `stick/.cache`.
-        Found a security problem? Use [private reporting](https://github.com/pingdotgg/t3os/security/advisories/new) instead.
-  - type: textarea
-    id: what
-    attributes:
-      label: What happened, and what did you expect?
-      description: One problem per issue. A photo of the box's screen helps.
-    validations:
-      required: true
-  - type: dropdown
-    id: step
-    attributes:
-      label: Which step?
-      options:
-        - Build the ISO
-        - Write the USB drive
-        - Boot menu or installer
-        - First boot
-        - Finish over SSH
-        - Agent screens or browser
-        - Update an installed box
-        - Something else
-    validations:
-      required: true
+        Check existing issues and PRs first. This report will be public.
+        Remove passwords, keys, usernames, addresses and device identifiers.
+        For vulnerabilities, follow SECURITY.md instead.
   - type: input
     id: version
     attributes:
-      label: t3os version
-      description: The PC shows it on its screen and at each SSH login. If there is no PC yet, paste `VERSION` from your t3os folder.
-      placeholder: Alpha Release 0.0.1 (a9ff2c4)
+      label: Commit
+      description: Run `git rev-parse --short HEAD` in the checkout.
     validations:
       required: true
   - type: input
-    id: hardware
+    id: environment
     attributes:
-      label: The box
-      description: Brand, model, and the network it uses (Ethernet, or the Wi-Fi card).
-      placeholder: Beelink SER8, Ethernet
+      label: Host and guest
+      description: Include the hardware model, operating systems, CPU architectures and VM software if applicable.
     validations:
       required: true
-  - type: input
-    id: setup
-    attributes:
-      label: The computer you set it up from
-      placeholder: macOS 27.2, or Fedora 44
   - type: textarea
-    id: doctor
+    id: steps
     attributes:
-      label: Doctor output
-      description: |
-        If the box answers over SSH, run this in your t3os folder and paste all of it:
-        `bin/t3os-doctor --share <box>`
-        `--share` masks the host name, user name, tailnet and addresses. Read it once before you paste.
-      render: json
+      label: How can we reproduce this?
+      description: Give the smallest safe set of steps. Never run the PC installer on a Mac.
+    validations:
+      required: true
   - type: textarea
-    id: logs
+    id: expected
     attributes:
-      label: Logs
-      description: |
-        Only the lines that show the problem. For first boot: `ssh <box> 'tail -n 40 /var/lib/t3os/*.log'`.
-        Remove names, addresses and keys.
-      render: text
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include the impact and only the relevant, redacted lines of output.
+    validations:
+      required: true
