@@ -2,6 +2,7 @@ import io
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -11,6 +12,22 @@ import m4_image as image
 
 
 class ImageTests(unittest.TestCase):
+    def test_replay_all_preference_files_but_never_import_hooks_or_other_sources(self):
+        file = SimpleNamespace(size=42, is_file=lambda: True)
+        dirs = {"etc/apt": ["apt.conf.d", "preferences"],
+                "etc/apt/preferences.d": ["aurora.pref", "01-default", "zz-fixture.pref"],
+                "etc/apt/sources.list.d": ["ubuntu.sources", "aurora.sources"]}
+        tree = SimpleNamespace(get=lambda key: SimpleNamespace(iterdir=lambda: [(n, file) for n in dirs[key]]))
+        self.assertEqual(image.apt_preferences(tree), ["etc/apt/preferences", "etc/apt/preferences.d/01-default",
+                                                      "etc/apt/preferences.d/aurora.pref",
+                                                      "etc/apt/preferences.d/zz-fixture.pref"])
+        for folder, value in (("sources.list.d", "extra.sources"), ("preferences.d", "bad.conf"),
+                              ("preferences.d", "../bad.pref")):
+            dirs["etc/apt/" + folder].append(value)
+            with self.assertRaises(ValueError):
+                image.apt_preferences(tree)
+            dirs["etc/apt/" + folder].pop()
+
     def test_boot_menu_must_resolve_the_same_ubuntu_installation(self):
         forward = "set aurora_marker=/grub/aurora-boot-sample\nconfigfile ($root)/grub/grub.cfg"
         menu = ("menuentry Ubuntu {\n linux /vmlinuz-1-aurora root=UUID=fixture ro rootflags=subvol=root user4k=on\n"

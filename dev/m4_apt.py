@@ -36,8 +36,8 @@ def isolated_apt(stage, base):
     config = base / "apt.conf"
     config.write_text(f"""Dir::Etc::main "/dev/null";
 Dir::Etc::parts "{base}/empty";
-Dir::Etc::preferences "{stage}/etc/apt/preferences.d/aurora.pref";
-Dir::Etc::preferencesparts "{base}/empty";
+Dir::Etc::preferences "{stage}/etc/apt/preferences";
+Dir::Etc::preferencesparts "{stage}/etc/apt/preferences.d";
 Dir::Etc::sourcelist "/dev/null";
 Dir::Etc::sourceparts "{base}/providers";
 Dir::Etc::trustedparts "{base}/empty";

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -24,8 +25,7 @@ GIB = 1024**3
 EFI_CONFIG = "esp/EFI/BOOT/grub.cfg"
 ROOT_FILES = ("usr/lib/os-release", "usr/lib/aurora-boot/aura.bin", "usr/lib/aurora-boot/u-boot-nodtb.bin",
               "var/lib/dpkg/status", "etc/apt/sources.list.d/ubuntu.sources", "etc/apt/sources.list.d/aurora.sources",
-              "etc/apt/preferences.d/aurora.pref", "usr/share/keyrings/aurora-archive-keyring.gpg",
-              "usr/share/keyrings/ubuntu-archive-keyring.gpg")
+              "usr/share/keyrings/aurora-archive-keyring.gpg", "usr/share/keyrings/ubuntu-archive-keyring.gpg")
 
 
 def reserve(directory, amount):
@@ -101,6 +101,26 @@ def copy_root(tree, directory, name):
     save(directory, name, data)
 
 
+def apt_preferences(tree):
+    def entries(folder):
+        return {name: entry for name, entry in tree.get("etc/apt" + folder).iterdir() if name not in (".", "..")}
+
+    apt = entries("")
+    boot.require("sources.list" not in apt and set(entries("/sources.list.d")) == {"ubuntu.sources", "aurora.sources"},
+                 "Review changed Ubuntu or Aurora sources")
+    fragments = entries("/preferences.d")
+    boot.require("aurora.pref" in fragments and len(fragments) <= 32, "Review Aurora package preferences")
+    paths = []
+    if "preferences" in apt:
+        paths.append("etc/apt/preferences")
+    for name, entry in sorted(fragments.items()):
+        boot.require(re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", name)
+                     and Path(name).suffix in ("", ".pref") and entry.is_file() and 0 < entry.size <= 65536,
+                     "Review unsupported APT preference fragment")
+        paths.append("etc/apt/preferences.d/" + name)
+    return paths
+
+
 def check_grub(forward, menu, release_id, boot_id, root_id):
     marker = f"set aurora_marker=/grub/aurora-boot-{boot_id}"
     lines = [line.strip() for line in forward.splitlines()]
@@ -170,11 +190,8 @@ def inspect(package, work):
         fs = Btrfs(data)
         tree = fs.find_subvolume("root")
         boot.require(tree is not None, "Missing Ubuntu root subvolume")
-        for folder, expected in (("sources.list.d", {"ubuntu.sources", "aurora.sources"}),
-                                 ("preferences.d", {"aurora.pref"})):
-            entries = {name for name, _ in tree.get("etc/apt/" + folder).iterdir()} - {".", ".."}
-            boot.require(entries == expected, f"Review changed APT inputs in {folder}")
-        for path in ROOT_FILES:
+        policies = apt_preferences(tree)
+        for path in (*ROOT_FILES, *policies):
             copy_root(tree, stage, path)
         for name in ("dtb-abi", "dtb/apple/t8132-j773g.dtb", "modules.dep"):
             copy_root(tree, stage, f"usr/lib/modules/{kernel}/{name}")
@@ -192,7 +209,8 @@ def inspect(package, work):
     m4_platform.check_base(packages, kernel)
     return {"kernel": kernel, "board": release.BOARD, "build": release.BUILD, "packages": len(packages),
             "kernel_page_bytes": 16384, "user4k": "requested", "early_modules": len(modules),
-            "grub_entries": entries, "filesystem_checksums": "passed", "boot_files": "passed",
+            "grub_entries": entries, "apt_preferences": len(policies),
+            "filesystem_checksums": "passed", "boot_files": "passed",
             "native_boot": "untested"}
 
 

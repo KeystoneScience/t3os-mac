@@ -79,6 +79,7 @@ class PackageSimulationTests(unittest.TestCase):
                 self.assertEqual(set(env), {"HOME", "APT_CONFIG", "PATH", "LC_ALL"})
                 config = Path(env["APT_CONFIG"]).read_text()
                 self.assertIn(f'Dir::State::status "{stage}/var/lib/dpkg/status";', config)
+                self.assertIn(f'Dir::Etc::preferencesparts "{stage}/etc/apt/preferences.d";', config)
                 self.assertIn('Dir::Bin::dpkg "/usr/bin/false";', config)
                 self.assertNotIn("Trusted: yes", config)
                 with (sources / "ubuntu.sources").open("a") as source:
