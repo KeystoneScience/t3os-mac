@@ -70,6 +70,9 @@ def rehearse(tmp, base, fresh, tour):
     import m4_platform as platform
     import m4_runtime as runtime
 
+    sys.path.insert(1, str(ROOT / "dev"))
+    import m4_abi
+
     require(runtime.SOURCE == app, "Expected the packaged runtime")
     deb = tmp / "candidate.deb"
     digest = hashlib.sha256(deb.read_bytes()).hexdigest()
@@ -96,6 +99,10 @@ def rehearse(tmp, base, fresh, tour):
     vite = tools.plan("arm64")["vp"]["version"]
     if not fresh:
         shutil.copytree(tools.ROOT.parent / "state/vite-plus" / vite, state / "vite-plus" / vite, symlinks=True)
+    needs, counts = m4_abi.inspect(store or base / "tools", state)
+    libdir = Path("/") / m4_abi.LIBDIR
+    m4_abi.verify_system(needs, lambda name: (libdir / name).resolve(strict=True))
+    print("Guest library checks passed", json.dumps(counts, sort_keys=True), flush=True)
     chrome = Path("/opt/google/chrome/.t3os-sha256").is_file()
     if chrome:
         run(ROOT / "dev/install_chrome.sh", "--verify")

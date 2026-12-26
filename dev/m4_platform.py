@@ -14,7 +14,8 @@ PACKAGES = """
 bash bc bind9-dnsutils binutils bsdextrautils build-essential ca-certificates cargo cloc
 curl dbus-user-session dbus-x11 feh ffmpeg file fonts-dejavu-core fonts-dejavu-mono
 fonts-liberation2 fonts-noto-color-emoji fonts-noto-core fonts-noto-mono gir1.2-gtk-4.0
-gir1.2-webkit-6.0 git golang-go imagemagick libsecret-1-dev linux-perf nodejs npm openbox
+gir1.2-webkit-6.0 git golang-go imagemagick libc6 libgcc-s1 libsecret-1-dev libstdc++6 libvulkan1
+linux-perf nodejs npm openbox
 openssh-client openssl pkg-config python-is-python3 python3 python3-gi python3-pil
 python3-pip python3-pyatspi python3-venv python3-xlib rsync rustc sqlite3 strace time
 tint2 unzip x11-utils x11-xserver-utils xauth xdg-utils xdotool xterm xvfb xz-utils yt-dlp
