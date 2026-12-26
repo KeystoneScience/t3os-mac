@@ -13,6 +13,8 @@ Open a page with `open_url`, or use `launch` for a guest program such as
 together. If either is missing, use `launch`.
 Use `env -u DISPLAY` inside an agent shell to run a child command without
 the current screen.
+In `type_text`, a line break presses Return and can submit a form. If the
+screen changes during a capture, take a new screenshot before acting.
 
 Use HTTP or HTTPS with `open_url`. Chrome windows on a screen share one
 disposable profile. The other screen has its own profile. If Chrome is absent,

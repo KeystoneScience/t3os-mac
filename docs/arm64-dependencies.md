@@ -96,6 +96,13 @@ can trigger that download, so run setup before offline tests. Use the system
 Node.js and pinned pnpm and leave shell profiles unchanged. The native Bun and
 uv archives also provide `bunx` and `uvx`.
 
+The [Vite+ native file lock](../dev/vite-native.json) covers its launcher
+and six ARM64 add-ons. The launcher matches the pinned Vite+ executable.
+For an update, verify the npm archive integrity for each add-on and compare
+the extracted binary's size and SHA-256 with the installed file. Review
+the versioned paths before accepting the new lock. Vite+ manages its own
+JavaScript dependencies. This check covers the native files only.
+
 Use `dev/guest runtimes` to stage new pins. Close active guest sessions and
 run `dev/guest sync` to switch to a complete set. Keep previous tools until
 rollback is no longer needed. `dev/guest stack-test` verifies the receipts and

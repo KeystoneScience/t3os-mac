@@ -7,11 +7,12 @@ The [Aurora Ubuntu candidate](native-m4.md) has separate package, image and roll
 These are static findings from [pingdotgg/t3os v0.0.4](https://github.com/pingdotgg/t3os/tree/dcbf1566c10c0ebd4874b773055e65405cc8fd53).
 Results below distinguish this fork’s tests from upstream behavior. In the first column, `/` denotes `stick/root/`.
 
-The fork also tests selected [v0.0.6](https://github.com/pingdotgg/t3os/releases/tag/v0.0.6)
-fixes against the pinned baseline. ARM64 sessions support accented text,
-window dragging and headless child commands. Closing an outer display
-keeps nested agents running. The agent shell finds tools installed by Go
-and Cargo. The guest keeps displays local and does not use PC screen sharing.
+The fork tests selected [v0.0.6](https://github.com/pingdotgg/t3os/releases/tag/v0.0.6)
+fixes and [later desktop changes](https://github.com/pingdotgg/t3os/compare/808d72338a3f6459b57f8f6be5b9ac6f38ce233f...6672a51067a23b103beabfcda0e3a72b32d916af)
+against the pinned baseline. Both browser engines passed web drag and drop,
+multiline input, focus changes after accented text and function keys.
+Closing an outer display keeps nested agents running. The guest keeps
+displays local. The shell finds commands installed by Go and Cargo.
 
 ## Agent environment
 
@@ -46,6 +47,6 @@ and Cargo. The guest keeps displays local and does not use PC screen sharing.
 |---|---|---|---|
 | `/usr/local/bin/t3os` → `newest_copy`, `show_update`, `update` | Reads release instructions from `t3os.tar.gz` or cache and records history. `UPDATING.md` can direct agents to rerun desktop setup. | Guest mode reads the installed guide and directs updates to the host. | Offline release tests and a local rollback passed. Preserve this separation. |
 | `/usr/local/bin/t3os-update-agents`, `t3os-update-agents.timer` | Hourly user job runs Codex update and Claude install latest, then checks versions. | Vendor chooses binaries. | Independent CLI failure fixtures passed. Keep the live timer off. |
-| `bin/t3os-doctor` → `guest_probe` | Checks tool presence, browser and desktop access. | All 21 guest checks passed, including Node startup and the separate Codex and Claude desktop settings. | Pair diagnostics with the live browser and stack tests. |
+| `bin/t3os-doctor` → `guest_probe` | Checks tool presence, browser and desktop access. | All 23 guest checks passed, including the local clock, Node startup and both agents' desktop and shell settings. | Pair diagnostics with the live browser and stack tests. |
 | `tests/test_installer.py` → `DevToolsTests`, `tests/test_layer.py` → `LayerTests` | Fake uname returns `x86_64`. Fake ISO has the AMD64 filename. Upstream `ci.yml` tests Ubuntu 24.04 and macOS 26. | Fork checks native ARM64 jq and simulates AMD64 and unsupported targets. Hosted jobs pending. | Run both hosted jobs only after approval. Missing-tool fixtures pass locally. |
 | [Upstream workflows](https://github.com/pingdotgg/t3os/tree/v0.0.4/.github/workflows) → `vm-install.yml`, `release.yml`, `bin/publish` | `tests/vm-install.sh` uses x86_64 QEMU, KVM, q35 and OVMF. Release verifies the tested layer hash. Git archive stamps `VERSION` and injects `stick/layer.sha256`. | Source tarball references one x86-only `t3os-packages.squashfs` and ships alongside `t3os-packages.txt`. | Keep upstream publishing disabled. Check guest tools independently of full-install tests. |

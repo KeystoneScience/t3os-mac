@@ -27,6 +27,7 @@ dev/guest m4-kit
   package database stays unchanged. It checks the ARM64 executables,
   bundled libraries and required system library versions. It also tests
   the clients, desktops, workspace protection and application recovery.
+  The library report counts Vite+ files separately from the runtime archives.
 - `m4-package` writes an ARM64 Debian package under `.local/` with a
   `.sha256` file. Keep its full Git commit and checksum together. The package has
   no maintainer scripts, agent binaries, host settings, logins or boot files.

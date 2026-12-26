@@ -12,6 +12,8 @@ to be set. Use `launch` if either is missing. Open HTTP or HTTPS pages with
 fresh profile for each window. Managed Chrome uses one profile per screen.
 Both displays share a Linux user. Use them only for mutually trusted jobs.
 Keep browser sandboxes enabled.
+In `type_text`, a line break presses Return and can submit a form. Take a
+new screenshot if the display changes during a capture.
 
 ## Tools
 
