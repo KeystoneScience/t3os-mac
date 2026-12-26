@@ -10,9 +10,7 @@ systemd-detect-virt --vm --quiet || fail "expected a disposable VM"
 source "$(dirname "$0")/chrome-package.sh"
 base=$HOME/.local/share/t3os-guest
 [[ -x $base/current/bin/t3os-guest && $(realpath "$base") == "$base" ]] || fail "run dev/guest setup first"
-read -r version bytes digest <"$(dirname "$0")/chrome-arm64.lock"
-[[ $version =~ ^[0-9]+(\.[0-9]+){3}-[0-9]+$ && $bytes =~ ^[1-9][0-9]{0,8}$ &&
-   $bytes -le 268435456 && $digest =~ ^[a-f0-9]{64}$ ]] || fail "invalid Chrome pin"
+read -r version bytes digest < <(python3 -IB "$(dirname "$0")/chrome_pin.py") || fail "invalid Chrome pin"
 url="https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_${version}_arm64.deb"
 chrome=/opt/google/chrome
 [[ ! -L /opt/google && ! -L $chrome ]] || fail "refusing redirected browser directory"

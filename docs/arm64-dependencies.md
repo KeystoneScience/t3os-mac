@@ -117,6 +117,9 @@ with [Google's signing key](https://www.google.com/linuxrepositories/), match
 the index hash, then review the ARM64 package URL, size and digest. Extract
 only the selected payload into the guest. Keep the VM's package sources,
 update services and sandbox policy unchanged.
+If the report says `"pin_indexed": false`, Google no longer lists that
+Chrome build in the current stable index. Check a replacement before
+updating the lock. A version difference never authorizes an upgrade.
 
 The [Playwright lock](../dev/playwright/package-lock.json) pins 1.66.1 and
 the npm integrity hashes. Use the installed Chrome channel with the sandbox

@@ -10,6 +10,7 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
+import chrome_pin
 import guest_artifacts
 import m4_apt
 import m4_release
@@ -20,7 +21,6 @@ AURORA_KEY = ("https://raw.githubusercontent.com/aurora-silicon/ubuntu-aurora/"
 GITHUB = "https://api.github.com/repos/"
 NPM = "https://registry.npmjs.org/"
 GOOGLE_KEY = "https://dl.google.com/linux/linux_signing_key.pub"
-CHROME = Path(__file__).with_name("chrome-arm64.lock")
 
 
 def metadata(url):
@@ -101,23 +101,29 @@ def check_ubuntu(arch, pins, records):
     return results
 
 
-def check_chrome(query):
-    pinned, size, digest = CHROME.read_text().split()
-    version_pattern = r"[0-9]+(?:\.[0-9]+){3}-[0-9]+"
-    if (not re.fullmatch(version_pattern, pinned) or not 0 < int(size) <= 256 * 2**20
-            or not re.fullmatch("[0-9a-f]{64}", digest)):
-        raise ValueError("Invalid Chrome pin")
-    record = query("apt-cache", "--no-all-versions", "show", "google-chrome-stable:arm64")
+def chrome_record(record):
     fields = dict(line.split(": ", 1) for line in record.splitlines() if line[:1].isalpha() and ": " in line)
-    latest = fields["Version"]
-    if (not re.fullmatch(version_pattern, latest) or fields["Package"] != "google-chrome-stable"
-            or fields["Architecture"] != "arm64" or not 0 < int(fields["Size"]) <= 256 * 2**20
-            or fields["Filename"] != f"pool/main/g/google-chrome-stable/google-chrome-stable_{latest}_arm64.deb"
-            or not re.fullmatch("[0-9a-f]{64}", fields["SHA256"])):
+    entry = chrome_pin.parse(f'{fields["Version"]} {fields["Size"]} {fields["SHA256"]}')
+    if (fields["Package"] != "google-chrome-stable" or fields["Architecture"] != "arm64"
+            or fields["Filename"] != f"pool/main/g/google-chrome-stable/google-chrome-stable_{entry[0]}_arm64.deb"):
         raise ValueError("Unexpected Chrome package record")
-    if latest == pinned and (fields["SHA256"] != digest or fields["Size"] != size):
+    return entry
+
+
+def check_chrome(query):
+    pin = chrome_pin.parse(chrome_pin.LOCK.read_text())
+    package = "google-chrome-stable:arm64"
+    candidate = chrome_record(query("apt-cache", "--no-all-versions", "show", package))
+    result = compare(pin[0], candidate[0])
+    entries = [candidate]
+    if not result["matches"]:
+        records = query("apt-cache", "show", package)
+        entries = [chrome_record(block) for block in records.strip().split("\n\n")]
+        if candidate not in entries:
+            raise ValueError("Missing Chrome candidate in signed index")
+    if any(row[0] == pin[0] and row != pin for row in entries):
         raise ValueError("Chrome release size or digest changed")
-    return compare(pinned, latest)
+    return dict(result, pin_indexed=pin in entries)
 
 
 def check_packages(work, arch, channel="platform"):

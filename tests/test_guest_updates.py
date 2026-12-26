@@ -103,20 +103,41 @@ class UpdateTests(unittest.TestCase):
             inspect.assert_not_called()
 
     def test_chrome_checks_the_signed_stable_record_without_updating_the_lock(self):
-        original = updates.CHROME.read_bytes()
+        original = updates.chrome_pin.LOCK.read_bytes()
         pinned, size, digest = original.decode().split()
         record = (f"Package: google-chrome-stable\nArchitecture: arm64\nVersion: {pinned}\n"
                   f"Filename: pool/main/g/google-chrome-stable/google-chrome-stable_{pinned}_arm64.deb\n"
                   f"Size: {size}\nSHA256: {digest}\n")
         self.assertEqual(updates.check_chrome(lambda *args: record),
-                         {"pinned": pinned, "published": pinned, "matches": True})
+                         {"pinned": pinned, "published": pinned, "matches": True, "pin_indexed": True})
         newer = record.replace(pinned, "999.0.0.1-1").replace(digest, "f" * 64)
         self.assertFalse(updates.check_chrome(lambda *args: newer)["matches"])
+        self.assertFalse(updates.check_chrome(lambda *args: newer)["pin_indexed"])
+        self.assertTrue(updates.check_chrome(Mock(side_effect=[newer, newer + "\n" + record]))["pin_indexed"])
+        with self.assertRaisesRegex(ValueError, "digest changed"):
+            updates.check_chrome(Mock(side_effect=[newer, newer + "\n" + record.replace(digest, "f" * 64)]))
         for value in (record.replace(size, "1"), record.replace(digest, "f" * 64),
                       record.replace("arm64", "amd64"), record.replace("stable", "beta")):
             with self.assertRaises(ValueError):
                 updates.check_chrome(lambda *args: value)
-        self.assertEqual(updates.CHROME.read_bytes(), original)
+        self.assertEqual(updates.chrome_pin.LOCK.read_bytes(), original)
+
+    def test_installer_and_checker_share_one_strict_chrome_pin(self):
+        valid = updates.chrome_pin.LOCK.read_text()
+        version, size, digest = valid.split()
+        for bad in ("+" + size, "0" + size, "1_000", "268435457", "0"):
+            with self.assertRaises(ValueError):
+                updates.chrome_pin.parse(f"{version} {bad} {digest}")
+        for bad in (valid + "extra\n", valid + "\n", valid + valid, valid.replace(digest, "bad")):
+            with self.assertRaises(ValueError):
+                updates.chrome_pin.parse(bad)
+
+    def test_publisher_pins_include_playwright_without_mutating_runtime_pins(self):
+        pins = updates.publisher_pins()
+        tools = updates.guest_artifacts.plan("arm64")
+        self.assertEqual(pins.keys() - tools.keys(), {"@playwright/test", "playwright", "playwright-core"})
+        for name in tools:
+            self.assertEqual(pins[name], tools[name])
 
     def test_chrome_is_separate_from_platform_repositories(self):
         apt = updates.m4_apt
