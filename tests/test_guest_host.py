@@ -24,14 +24,14 @@ class HostTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))).resolve()
         self.state = self.root / ".local"
         self.vm = self.state / "lima/t3os"
         self.manifest = DEV / "ubuntu-arm64.yaml"
         self.stack.enter_context(patch.multiple(host.platform, system=lambda: "Darwin", machine=lambda: "arm64"))
         self.stack.enter_context(patch.object(os, "geteuid", return_value=501))
         self.output = self.stack.enter_context(patch.object(subprocess, "check_output", return_value=b"1\n"))
-        self.call = self.stack.enter_context(patch.object(subprocess, "run", return_value=Mock(returncode=0)))
+        self.call = self.stack.enter_context(patch.object(subprocess, "run", return_value=Mock(returncode=0, stdout=b"")))
 
     def preflight(self, free=host.NEW_GUEST_BYTES):
         return host.preflight(self.root, self.state, self.manifest, free)
@@ -52,6 +52,21 @@ class HostTests(unittest.TestCase):
             with change, self.assertRaises(ValueError):
                 self.preflight()
         self.assertFalse(self.state.exists())
+
+    def test_no_tracked_state_in_the_index_or_commit(self):
+        clear = Mock(returncode=0, stdout=b"")
+        tracked = Mock(returncode=0, stdout=b".local/file\0")
+        for calls in ([clear, tracked], [clear, clear, tracked]):
+            self.call.side_effect = calls
+            with self.assertRaisesRegex(ValueError, "track"):
+                self.preflight()
+        self.assertFalse(self.state.exists())
+
+    def test_socket_limit_uses_path_bytes(self):
+        root = self.root / ("é" * 40)
+        with self.assertRaisesRegex(ValueError, "shorter"):
+            host.preflight(root, root / ".local", self.manifest, host.NEW_GUEST_BYTES)
+        self.assertFalse(root.exists())
 
     def test_redirects_overrides_and_partial_guest_block_creation(self):
         outside = self.root / "outside"
@@ -193,7 +208,7 @@ class GuestDriverTests(unittest.TestCase):
         self.provision = stack.enter_context(patch.object(host, "provision"))
         self.lima = stack.enter_context(patch.object(driver, "lima"))
         self.run = stack.enter_context(patch.object(driver, "run_project"))
-        self.health = stack.enter_context(patch.object(driver, "health"))
+        self.health = stack.enter_context(patch.object(driver, "health", return_value="Stopped"))
         self.status = stack.enter_context(patch.object(driver, "status", return_value="Stopped"))
         self.probe = stack.enter_context(patch.object(driver, "probe"))
         stack.enter_context(patch.object(driver, "host_free", return_value=host.NEW_GUEST_BYTES + 1))
@@ -208,6 +223,24 @@ class GuestDriverTests(unittest.TestCase):
         self.provision.assert_not_called()
         self.run.assert_not_called()
         self.assertFalse(self.driver.state.exists())
+        self.assertIn("left stopped", self.stdout.getvalue())
+
+    def test_incomplete_setup_never_prompts_for_a_reinstall_on_resume(self):
+        self.preflight.return_value = "existing"
+        for status in ("unprepared", "Broken", "unknown"):
+            self.health.return_value = status
+            with self.assertRaises(SystemExit):
+                self.driver.bootstrap()
+        self.assertNotIn("dev/guest shell", self.stdout.getvalue())
+        self.provision.assert_not_called()
+        self.run.assert_not_called()
+        self.lima.assert_not_called()
+
+    def test_untrusted_instance_blocks_lima_before_status_or_resume(self):
+        self.preflight.side_effect = ValueError("mismatch")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            self.driver.validate_instance()
+        self.lima.assert_not_called()
 
     def test_fresh_setup_serializes_creation_and_sticks_to_one_commit(self):
         self.preflight.side_effect = ["new", "new", "existing"]

@@ -62,10 +62,16 @@ def preflight(root, state, manifest, free):
         raise ValueError("Use the lead checkout for VM setup")
     if subprocess.run(["git", "check-ignore", "-q", ".local/"], cwd=root).returncode:
         raise ValueError("Git must ignore .local/ before setup")
+    for command in (("ls-files", "-z"), ("ls-tree", "-z", "HEAD")):
+        if subprocess.run(["git", *command, "--", ".local"], cwd=root, capture_output=True,
+                          check=True, timeout=10).stdout:
+            raise ValueError("Git must not track local VM state")
     if manifest.is_symlink() or digest(manifest) != MANIFEST_HASH:
         raise ValueError("The VM manifest differs from the reviewed configuration")
     home = state / "lima"
     vm = home / "t3os"
+    if len(os.fsencode(vm / "ssh.sock.1234567890123456")) >= 104:
+        raise ValueError("Lima needs a shorter checkout path for its macOS socket")
     tools = state / "tools"
     for directory in (state, tools, home, vm):
         local_path(directory, directory=True)

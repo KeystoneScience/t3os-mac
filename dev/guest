@@ -59,10 +59,18 @@ def lima(*args, timeout=15, **kwargs):
                           env=env, check=True, timeout=timeout, **kwargs)
 
 
+@lru_cache(maxsize=1)
+def validate_instance():
+    if guest_host.preflight(root, state, manifest, host_free(True)) != "existing":
+        raise ValueError("Existing guest unavailable. No VM created.")
+
+
 def status():
     if not (vm / "lima.yaml").is_file() or not tool.is_file():
         return "absent"
-    return lima("list", "--format", "{{.Status}}", "t3os", capture_output=True, text=True).stdout.strip()
+    validate_instance()
+    current = lima("list", "--format", "{{.Status}}", "t3os", capture_output=True, text=True).stdout.strip()
+    return current if current in ("Running", "Stopped", "Broken", "Installing", "Uninitialized") else "unknown"
 
 
 def shell(script, **kwargs):
@@ -77,6 +85,7 @@ def host_free(quiet=False):
 
 
 def held(path):
+    guest_host.local_path(path)
     if path.exists():
         with path.open() as file:
             try:
@@ -102,11 +111,19 @@ def health():
     print("Guest:", current, flush=True)
     if current == "Running":
         try:
-            probe()
+            lines = probe(True).stdout.splitlines()
         except subprocess.SubprocessError:
-            print("Persistent workspaces: unknown")
             sys.exit("Guest health check failed. Check guest access, isolation and disk space.")
+        installed = False
+        for line in lines:
+            if re.fullmatch(rb"Ubuntu 26\.04 aarch64/arm64, [0-9]+ byte pages, +[0-9]+ bytes free", line):
+                print(line.decode())
+            if re.fullmatch(rb"Installed: [0-9a-f]{40}", line):
+                print(line.decode())
+                installed = True
         print("Persistent workspaces:", workspace_status())
+        return "ready" if installed else "unprepared"
+    return current
 
 
 def workspace_status():
@@ -173,7 +190,8 @@ def probe(quiet=False):
         free=$(df -B1 --output=avail / | tail -1)
         echo "Ubuntu $VERSION_ID aarch64/arm64, $(getconf PAGESIZE) byte pages, $free bytes free"
         test "$free" -ge 4294967296
-        if [ -f "$HOME/.local/share/t3os-guest/current/COMMIT" ]; then
+        if [[ -x "$HOME/.local/share/t3os-guest/current/bin/t3os-guest" &&
+              -f "$HOME/.local/share/t3os-guest/current/COMMIT" ]]; then
             sed -nE '1s/^([0-9a-f]{40})$/Installed: \\1/p' "$HOME/.local/share/t3os-guest/current/COMMIT"
         fi
     """, capture_output=quiet)
@@ -451,8 +469,15 @@ def check_setup():
 
 def bootstrap():
     if check_setup() == "existing":
-        health()
-        print("Resume with dev/guest shell. To update reviewed source, use dev/guest sync.")
+        result = health()
+        if result == "unprepared":
+            sys.exit("No installed revision found. Review the interrupted setup before using dev/guest setup.")
+        if result == "Stopped":
+            print("VM left stopped. Use dev/guest start and dev/guest health to inspect it.")
+        elif result == "ready":
+            print("Resume with dev/guest shell. To update reviewed source, use dev/guest sync.")
+        else:
+            sys.exit("Guest status unavailable. Inspect the existing VM before recovery.")
         return
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     source_archive(commit)
