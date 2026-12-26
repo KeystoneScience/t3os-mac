@@ -67,22 +67,38 @@ def check_npm(pin, suffix=""):
     return latest
 
 
-def publishers():
+def publisher_pins():
     pins = guest_artifacts.plan("arm64")
     lock = json.loads(Path(__file__).with_name("playwright").joinpath("package-lock.json").read_text())
     for key, entry in lock["packages"].items():
         if key:
             pins[key.removeprefix("node_modules/")] = {"url": entry["resolved"], "version": entry["version"],
                                                        "integrity": entry["integrity"]}
-    result = {}
-    for name, pin in pins.items():
-        try:
-            latest = (check_github(pin) if pin["url"].startswith("https://github.com/") else
-                      check_npm(pin, "-linux-arm64" if name == "codex" else ""))
-        except (OSError, KeyError, TypeError, ValueError) as exc:
-            raise ValueError(f"Could not verify publisher metadata for {name} ({type(exc).__name__})") from None
-        result[name] = {"pinned": pin["version"], "published": latest, "matches": latest == pin["version"]}
-    return result
+    return pins
+
+
+def compare(pinned, latest):
+    return {"pinned": pinned, "published": latest, "matches": latest == pinned}
+
+
+def check_publisher(name, pin):
+    latest = (check_github(pin) if pin["url"].startswith("https://github.com/") else
+              check_npm(pin, "-linux-arm64" if name == "codex" else ""))
+    return compare(pin["version"], latest)
+
+
+def check_ubuntu(arch, pins, records):
+    candidates = ubuntu_tools.index_candidates(arch, records)
+    results = {}
+    for name, (pinned, digest) in pins.items():
+        latest, checksum = candidates[name]
+        if not (re.fullmatch(r"[0-9][a-zA-Z0-9.+:~-]{0,127}", latest or "")
+                and re.fullmatch("[0-9a-f]{64}", checksum or "")):
+            raise ValueError("Invalid Ubuntu package record")
+        if latest == pinned and checksum != digest:
+            raise ValueError(f"{name}:{arch} changed digest at the pinned version")
+        results[name] = compare(pinned, latest)
+    return results
 
 
 def check_chrome(query):
@@ -101,7 +117,7 @@ def check_chrome(query):
         raise ValueError("Unexpected Chrome package record")
     if latest == pinned and (fields["SHA256"] != digest or fields["Size"] != size):
         raise ValueError("Chrome release size or digest changed")
-    return {"pinned": pinned, "published": latest, "matches": latest == pinned}
+    return compare(pinned, latest)
 
 
 def check_packages(work, arch, channel="platform"):
@@ -126,14 +142,36 @@ def check_packages(work, arch, channel="platform"):
             path.write_bytes(base64.b64decode(body, validate=True))
     query = m4_apt.signed_index(stage, base, arch=arch, channel=channel)
     if channel == "chrome":
-        return check_chrome(query)
+        return {"google-chrome-stable": check_chrome(query)}
     pins = ubuntu_tools.plan(arch)
     records = query("apt-cache", "--no-all-versions", "show", *(f"{name}:{arch}" for name in pins))
-    ubuntu_tools.check_index(arch, pins, records)
-    print(f"Signed Ubuntu {arch} index matches {len(pins)} package pins", flush=True)
+    results = {"ubuntu-" + arch: check_ubuntu(arch, pins, records)}
     if arch == "arm64":
         kernel = m4_apt.feed_kernel(query)
-        return m4_apt.inspect_update(base, query, kernel)
+        results["aurora-kernel"] = m4_apt.inspect_update(base, query, kernel)
+    return results
+
+
+def check_all():
+    failed = []
+
+    def collect(name, check):
+        try:
+            result = check()
+        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
+            failed.append(name)
+            result = {name: {"status": "failed", "error": type(error).__name__}}
+        print(json.dumps(result, sort_keys=True), flush=True)
+
+    for arch, channel in (("amd64", "platform"), ("arm64", "platform"), ("arm64", "chrome")):
+        if shutil.disk_usage(Path.home()).free < 6 * 2**30:
+            raise ValueError("Allow 6 GiB free for signed indexes and the prebuilt kernel")
+        with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
+            collect(f"{channel}-{arch}", lambda: check_packages(Path(tmp), arch, channel))
+    for name, pin in publisher_pins().items():
+        collect(name, lambda: {name: check_publisher(name, pin)})
+    if failed:
+        raise ValueError("Update checks failed for " + ", ".join(failed))
 
 
 def main():
@@ -142,17 +180,7 @@ def main():
     os.umask(0o077)
     for event in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(event, guest_artifacts.interrupted)
-    if shutil.disk_usage(Path.home()).free < 6 * 2**30:
-        raise ValueError("Allow 6 GiB free for signed indexes and the prebuilt kernel")
-    for arch in ("amd64", "arm64"):
-        with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
-            result = check_packages(Path(tmp), arch)
-            if result:
-                print(json.dumps(result, sort_keys=True), flush=True)
-    releases = publishers()
-    with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
-        releases["google-chrome-stable"] = check_packages(Path(tmp), "arm64", "chrome")
-    print(json.dumps(releases, sort_keys=True))
+    check_all()
     print("Publisher metadata checked. No package installed or pin changed.")
 
 

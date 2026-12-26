@@ -11,7 +11,9 @@ After checking storage, run `dev/guest check-updates` in the lead
 checkout. It compares the package lock with signed ARM64 and AMD64
 indexes. It also checks the ARM64 kernel, the publisher metadata for
 the runtimes and Playwright, and Chrome's signed index. A new publisher version
-appears as `"matches": false`. Review it separately. The command never
+appears as `"matches": false`. Review it separately. If a publisher changes
+the checksum for the same version, the check fails. Other sources still
+report their results. Installation requires the exact pins. The command never
 installs an update or changes a pin. The AMD64 check reads package
 metadata and does not run AMD64 binaries.
 

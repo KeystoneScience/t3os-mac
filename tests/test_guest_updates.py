@@ -1,14 +1,45 @@
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dev"))
 import guest_updates as updates
 
 
 class UpdateTests(unittest.TestCase):
+    def test_new_ubuntu_version_is_news_but_the_installer_stays_strict(self):
+        pins = {"jq": ("1.0", "a" * 64)}
+        for arch in ("amd64", "arm64"):
+            record = f"Package: jq\nVersion: 1.1-1\nArchitecture: {arch}\nSHA256: " + "b" * 64
+            self.assertEqual(updates.check_ubuntu(arch, pins, record)["jq"],
+                             {"pinned": "1.0", "published": "1.1-1", "matches": False})
+            with self.assertRaisesRegex(ValueError, "differs"):
+                updates.ubuntu_tools.check_index(arch, pins, record)
+            with self.assertRaisesRegex(ValueError, "changed digest"):
+                updates.check_ubuntu(arch, pins, record.replace("1.1-1", "1.0"))
+
+    def test_one_index_or_publisher_failure_does_not_hide_other_results(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)), \
+                patch.object(updates.shutil, "disk_usage", return_value=Mock(free=7 * 2**30)), \
+                patch.object(updates, "check_packages", side_effect=[
+                    ValueError("private-name"), {"ubuntu-arm64": "ok"}, ValueError("keyring")]), \
+                patch.object(updates, "publisher_pins", return_value={"uv": {}, "t3": {}}), \
+                patch.object(updates, "check_publisher", side_effect=[OSError("private-name"), {"matches": True}]), \
+                redirect_stdout(io.StringIO()) as stream:
+            with self.assertRaisesRegex(ValueError, "platform-amd64, chrome-arm64, uv"):
+                updates.check_all()
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        self.assertNotIn("private-name", stream.getvalue())
+        results = [json.loads(line) for line in stream.getvalue().splitlines()]
+        self.assertEqual(len(results), 5)
+        self.assertEqual(results[1], {"ubuntu-arm64": "ok"})
+        self.assertEqual(results[-1], {"t3": {"matches": True}})
+
     def test_uv_uses_a_numeric_tag_for_the_pinned_release(self):
         pin = updates.guest_artifacts.plan("arm64")["uv"]
         asset = {"browser_download_url": pin["url"], "digest": pin["integrity"], "size": pin["bytes"]}

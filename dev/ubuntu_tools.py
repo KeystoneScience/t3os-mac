@@ -34,12 +34,17 @@ def plan(arch):
     return packages
 
 
-def check_index(arch, packages, metadata):
+def index_candidates(arch, metadata):
     candidates = {}
     for block in metadata.strip().split("\n\n"):
         fields = dict(line.split(": ", 1) for line in block.splitlines() if line[:1].isalpha() and ": " in line)
         if fields.get("Architecture") == arch:
             candidates[fields["Package"]] = (fields.get("Version"), fields.get("SHA256"))
+    return candidates
+
+
+def check_index(arch, packages, metadata):
+    candidates = index_candidates(arch, metadata)
     for name, expected in packages.items():
         if candidates.get(name) != expected:
             raise ValueError(f"{name}:{arch} version or SHA-256 differs from Ubuntu metadata. Review the lock.")
