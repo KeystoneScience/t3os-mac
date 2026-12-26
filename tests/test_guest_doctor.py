@@ -120,7 +120,7 @@ class GuestTests(unittest.TestCase):
                 (self.bin / (name[-1] if isinstance(name, tuple) else name)).touch(mode=0o755)
         (self.bin / "t3").symlink_to("launch")
         (self.bin / "t3-linux-arm64").mkdir()
-        for name in ("codex", "claude", "t3-linux-arm64/t3"):
+        for name in ("codex", "claude", "t3-linux-arm64/t3", "node"):
             (self.bin / name).write_bytes(b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00")
             (self.bin / name).chmod(0o700)
         self.use(mock.patch.object(doctor.pwd, "getpwuid", return_value=SimpleNamespace(pw_shell="/bin/bash", pw_name="tester")))
@@ -138,7 +138,7 @@ class GuestTests(unittest.TestCase):
         def run(cmd, env):
             if cmd == ["dpkg", "--print-architecture"]:
                 return 0, self.arch, ""
-            self.assertIn(Path(cmd[0]).name, ("python3", "codex", "claude", "t3"))
+            self.assertIn(Path(cmd[0]).name, ("python3", "codex", "claude", "t3", "node"))
             if Path(cmd[0]).name != "python3":
                 self.assertEqual(cmd[1:], ["--version"])
             return 0, "private-value", "private-value"
@@ -316,6 +316,20 @@ class GuestTests(unittest.TestCase):
                           ("screen.browser", "t3os-browser"), ("limits.disk", "4 GiB")):
             self.assertEqual(checks[key]["status"], "FAIL")
             self.assertIn(word, checks[key]["detail"])
+
+    def test_broken_node_is_reported_even_when_it_is_on_path(self):
+        self.prepare()
+        run = doctor.run.side_effect
+
+        def broken(cmd, env):
+            if Path(cmd[0]).name == "node":
+                return 1, "private-value", "private-value"
+            return run(cmd, env)
+
+        doctor.run.side_effect = broken
+        checks = self.report(1, "--share")
+        self.assertEqual(checks["tools.node"], {"status": "FAIL", "detail": "node version check failed"})
+        self.assertEqual(checks["tools.agent"]["status"], "ok")
 
     def test_private_screen_failures_do_not_print_errors_or_paths(self):
         self.prepare()

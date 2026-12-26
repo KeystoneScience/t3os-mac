@@ -1312,7 +1312,7 @@ def guest_probe(root: Path) -> dict:
         "limits.open-files": lambda: limits_open_files(box),
         "limits.watchers": lambda: limits_watchers(box),
         **{f"tools.{tier}": lambda t=tier: tool_check(t)(box) for tier in TOOL_TIERS},
-        **{f"tools.{name}": lambda n=name: guest_cli(box, n) for name in ("codex", "claude", "t3")},
+        **{f"tools.{name}": lambda n=name: guest_cli(box, n) for name in ("codex", "claude", "t3", "node")},
         "tools.python": lambda: tools_python(box),
         "shell.login": lambda: shell_login(box),
         "shell.plain-path": lambda: shell_plain_path(box, "guest"),
