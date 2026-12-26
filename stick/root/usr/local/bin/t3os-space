@@ -78,6 +78,7 @@ def in_space(n: int, *argv: str, cwd: str | None = None, unit: str | None = None
                      "CODEX_HOME", "CLAUDE_CONFIG_DIR", "T3CODE_HOME", "T3CODE_HOST", "T3CODE_NO_BROWSER",
                      "BASH_ENV", "PYTHONDONTWRITEBYTECODE",
                      "VP_HOME", "VP_SELF_SETUP_NO_MODIFY_PATH", "VP_ENV_FORBIDDEN",
+                     "GOPATH", "GOBIN", "CARGO_HOME",
                      "LP_NUM_THREADS", "MAGICK_THREAD_LIMIT", "GOMAXPROCS", "MAKEFLAGS", "CARGO_BUILD_JOBS"):
             options.extend(["-E", name])
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no",

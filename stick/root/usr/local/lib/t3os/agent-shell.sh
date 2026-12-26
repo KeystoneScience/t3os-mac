@@ -23,6 +23,15 @@ if [[ -n ${T3OS_GUEST_ROOT:-} ]]; then
       export PATH="$T3OS_GUEST_ROOT/chrome-bin:$PATH"
     fi
   fi
+  _t3os_state=${T3OS_GUEST_ROOT%/releases/*}/state
+  export GOPATH="${GOPATH:-$_t3os_state/go}" CARGO_HOME="${CARGO_HOME:-$_t3os_state/cargo}"
+  export GOBIN="${GOBIN:-$_t3os_state/go/bin}"
+  for _t3os_bin in "$_t3os_state/go/bin" "$_t3os_state/cargo/bin"; do
+    if [[ :$PATH: != *":$_t3os_bin:"* ]]; then
+      export PATH="$PATH:$_t3os_bin"
+    fi
+  done
+  unset _t3os_bin _t3os_state
 fi
 if [[ $_t3os_key =~ ^[a-zA-Z0-9-]{1,64}$ ]]; then
   # Older T3 servers can still pass the shared viewer's DISPLAY to agents.

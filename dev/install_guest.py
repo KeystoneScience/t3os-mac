@@ -59,10 +59,10 @@ def stage(target, commit, *, base=None, link=None, guide=None):
 def configure_agents(base=None, guide_source=None):
     state = (base or BASE) / "state"
     current = (base or BASE) / "current"
-    for folder in ("claude", "codex", "t3", "vite-plus"):
+    for folder in ("claude", "codex", "t3", "vite-plus", "go/bin", "cargo/bin"):
         directory = state / folder
         if directory.resolve() != directory:
-            raise ValueError("Refusing a redirected provider directory")
+            raise ValueError("Refusing a redirected state directory")
         directory.mkdir(parents=True, exist_ok=True)
     hook = str(current / "lib/t3os/agent-shell.sh")
     desktop = str(current / "lib/t3os/desktop_mcp.py")

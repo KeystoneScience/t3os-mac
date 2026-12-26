@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -103,6 +104,30 @@ class GuestStackTests(unittest.TestCase):
         runner = Path(ROOT, "bin/t3os-guest")
         self.assertIn("OpenGL renderer string:", output(runner, "--desktop", "glxinfo", "-B"))
         self.assertIn("deviceName", output(runner, "--desktop", "vulkaninfo", "--summary"))
+
+    def test_local_go_and_cargo_installs_are_available_in_a_new_shell(self):
+        state = Path(ROOT).parents[1] / "state"
+        for key, directory in (("GOBIN", state / "go/bin"), ("CARGO_HOME", state / "cargo")):
+            self.assertEqual(Path(os.environ[key]), directory)
+            self.assertIn(str(directory if key == "GOBIN" else directory / "bin"), os.environ["PATH"].split(":"))
+        test = self.tmp / "releases/test"
+        (test / "bin").mkdir(parents=True)
+        (self.tmp / "state").mkdir()
+        runner = test / "bin/t3os-guest"
+        shutil.copy2(Path(ROOT, "bin/t3os-guest"), runner)
+        (test / "bin/t3os-space").symlink_to(Path(ROOT, "bin/t3os-space"))
+        (test / "lib").symlink_to(Path(ROOT, "lib"))
+        (self.tmp / "go-demo.go").write_text('package main\nimport "fmt"\nfunc main(){fmt.Println("go works")}\n')
+        (self.tmp / "Cargo.toml").write_text('[package]\nname="cargo-demo"\nversion="0.1.0"\nedition="2021"\n')
+        (self.tmp / "src").mkdir()
+        (self.tmp / "src/main.rs").write_text('fn main(){println!("cargo works");}\n')
+        env = dict(os.environ, GOTOOLCHAIN="local", GOPROXY="off", GOCACHE=str(self.tmp / "cache"),
+                   CARGO_NET_OFFLINE="true")
+        output(runner, "go", "install", "-p=2", "go-demo.go", cwd=self.tmp, env=env, timeout=70)
+        output(runner, "cargo", "install", "--offline", "--path", ".", cwd=self.tmp, env=env, timeout=35)
+        result = output(runner, "env", "-u", "GOPATH", "-u", "GOBIN", "-u", "CARGO_HOME",
+                        "PATH=/usr/bin:/bin", "bash", "-ec", "go-demo && cargo-demo", cwd=self.tmp)
+        self.assertEqual(result.splitlines(), ["go works", "cargo works"])
 
     def test_guest_chrome_command(self):
         if not Path("/opt/google/chrome/.t3os-sha256").is_file():

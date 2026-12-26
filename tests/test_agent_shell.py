@@ -70,6 +70,22 @@ class AgentShellTests(unittest.TestCase):
         self.assertEqual(modules, "/app/node_modules")
         self.assertIn(modules + "/.bin", path.split(":"))
 
+    def test_filtered_guest_shell_restores_tool_paths_only_once(self):
+        env = dict(BASH_ENV=str(ROOT / HOOK[1:]), PATH="/usr/bin:/bin")
+        command = '. "$BASH_ENV"; printf "%s\\n" "$PATH" "${GOPATH-}" "${GOBIN-}" "${CARGO_HOME-}"'
+        def read(**extra):
+            return subprocess.check_output(["bash", "-eu", "-c", command], env=env | extra,
+                                           stdin=subprocess.DEVNULL, text=True, timeout=3).splitlines()
+
+        self.assertEqual(read(), ["/usr/bin:/bin", "", "", ""])
+        for path in ("/usr/bin:/bin", "/app/releases/current/bin:/usr/bin:/bin"):
+            paths, go, gobin, cargo = read(T3OS_SPACES="/tmp/fixture", T3OS_GUEST_ROOT="/app/releases/current",
+                                          PATH=path)
+            self.assertEqual([go, gobin, cargo], ["/app/state/go", "/app/state/go/bin", "/app/state/cargo"])
+            for directory in (gobin, cargo + "/bin"):
+                self.assertEqual(paths.split(":").count(directory), 1)
+                self.assertGreater(paths.split(":").index(directory), paths.split(":").index("/usr/bin"))
+
     def test_shell_follows_screen_without_replacing_user_environment(self):
         settings = json.loads((ROOT / "etc/claude-code/managed-settings.json").read_text())
         self.assertNotIn("CLAUDE_ENV_FILE", settings["env"])

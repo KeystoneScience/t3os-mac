@@ -25,10 +25,13 @@ def environment(runtime):
     modules = ROOT / "node_modules"
     if not modules.is_dir():
         modules = BASE / "node_modules"
+    go = BASE / "state/go"
+    cargo = BASE / "state/cargo"
     os.environ.update(
         T3OS_GUEST_ROOT=str(ROOT),
         T3OS_SPACES=str(runtime),
-        PATH=f"{ROOT}/bin:{ROOT}/runtime-bin:{modules}/.bin:/usr/local/bin:/usr/bin:/bin",
+        PATH=f"{ROOT}/bin:{ROOT}/runtime-bin:{modules}/.bin:/usr/local/bin:/usr/bin:/bin:{go}/bin:{cargo}/bin",
+        GOPATH=str(go), GOBIN=str(go / "bin"), CARGO_HOME=str(cargo),
         NODE_PATH=str(modules),
         T3OS_BROWSER=os.environ.get("T3OS_BROWSER", "auto"),
         BASH_ENV=str(ROOT / "lib/t3os/agent-shell.sh"),

@@ -78,6 +78,22 @@ class InstallTests(unittest.TestCase):
             installer.deploy("a" * 40)
         self.link.assert_not_called()
 
+    def test_installed_tools_survive_updates_and_reject_redirected_directories(self):
+        installer.deploy("a" * 40)
+        for language in ("go", "cargo"):
+            directory = self.base / "state" / language / "bin"
+            (directory / "fixture").write_text("kept")
+            installer.deploy("b" * 40)
+            self.assertEqual((directory / "fixture").read_text(), "kept")
+            saved = directory.with_name("saved")
+            directory.rename(saved)
+            directory.symlink_to(saved)
+            with self.assertRaisesRegex(ValueError, "redirected state"):
+                installer.deploy("c" * 40)
+            self.assertEqual(self.current.resolve().name, "b" * 40)
+            directory.unlink()
+            saved.rename(directory)
+
     def test_claude_shell_hook_migration_is_idempotent(self):
         installer.deploy("a" * 40)
         state = self.base / "state/claude"
