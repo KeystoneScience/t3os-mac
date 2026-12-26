@@ -138,7 +138,9 @@ class UpdateTests(unittest.TestCase):
     def test_publisher_pins_include_playwright_without_mutating_runtime_pins(self):
         pins = updates.publisher_pins()
         tools = updates.guest_artifacts.plan("arm64")
-        self.assertEqual(pins.keys() - tools.keys(), {"@playwright/test", "playwright", "playwright-core"})
+        native = {k for k in pins if k.startswith("vite/")}
+        self.assertEqual(len(native), 6)
+        self.assertEqual(pins.keys() - tools.keys() - native, {"@playwright/test", "playwright", "playwright-core"})
         for name in tools:
             self.assertEqual(pins[name], tools[name])
 

@@ -136,10 +136,18 @@ def inventory(root):
 
 
 def prepare_vite(release, base=None):
+    import guest_artifacts
+    import vite_native
+
     env = dict(HOME=str(release.parent), PATH=f"{release}/runtime-bin:/usr/bin:/bin", VP_ENV_FORBIDDEN="1",
                VP_HOME=str((base or BASE) / "state/vite-plus"), VP_SELF_SETUP_NO_MODIFY_PATH="1", GOMAXPROCS="2")
+    version = guest_artifacts.plan("arm64")["vp"]["version"]
+    directory = Path(env["VP_HOME"]) / version
+    if directory.exists() or directory.is_symlink():
+        vite_native.verify(directory)
     subprocess.run([release / "runtime-bin/vp", "--version"], env=env, cwd=release.parent,
                    check=True, timeout=180, stdout=subprocess.DEVNULL)
+    vite_native.verify(directory)
 
 
 def deploy(commit, setup=False):

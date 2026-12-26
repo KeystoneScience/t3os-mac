@@ -207,6 +207,7 @@ def inspect(package, work, needs=None):
         for path in (*ROOT_FILES, *policies):
             copy_root(tree, stage, path)
         if needs:
+            m4_abi.verify_loader(lambda name: tree.get(name).link)
             m4_abi.verify_system(needs, lambda name: stage_library(tree, stage, name))
         for name in ("dtb-abi", "dtb/apple/t8132-j773g.dtb", "modules.dep"):
             copy_root(tree, stage, f"usr/lib/modules/{kernel}/{name}")

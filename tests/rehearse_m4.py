@@ -101,6 +101,7 @@ def rehearse(tmp, base, fresh, tour):
         shutil.copytree(tools.ROOT.parent / "state/vite-plus" / vite, state / "vite-plus" / vite, symlinks=True)
     needs, counts = m4_abi.inspect(store or base / "tools", state)
     libdir = Path("/") / m4_abi.LIBDIR
+    m4_abi.verify_loader(lambda name: os.readlink("/" + name))
     m4_abi.verify_system(needs, lambda name: (libdir / name).resolve(strict=True))
     print("Guest library checks passed", json.dumps(counts, sort_keys=True), flush=True)
     chrome = Path("/opt/google/chrome/.t3os-sha256").is_file()

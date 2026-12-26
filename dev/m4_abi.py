@@ -7,6 +7,7 @@ import subprocess
 import guest_artifacts
 import m4_elf
 import m4_platform
+import vite_native
 
 LOADER = "ld-linux-aarch64.so.1"
 LIBDIR = Path("usr/lib/aarch64-linux-gnu")
@@ -25,6 +26,11 @@ def describe(path):
                                    env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}, text=True, timeout=20)
 
 
+def version_section(info, kind):
+    rows = info.partition(f"Version {kind} section")[2]
+    return re.split(r"^Version (?:symbols|needs|definition) section", rows, maxsplit=1, flags=re.M)[0]
+
+
 def requirements(info):
     names = re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", info)
     if len(names) != info.count("(NEEDED)") or any(not re.fullmatch(r"[\w.+-]+", name) for name in names):
@@ -35,7 +41,7 @@ def requirements(info):
             raise ValueError("Unexpected AArch64 program interpreter")
         needs.setdefault(LOADER, set())
     library = None
-    for line in info.partition("Version needs section")[2].splitlines():
+    for line in version_section(info, "needs").splitlines():
         if record := re.search(r"\bFile: (\S+)", line):
             library = record[1]
         if record := re.search(r"\bName: (\S+)", line):
@@ -46,7 +52,9 @@ def requirements(info):
 
 
 def verify_versions(name, info, required):
-    definitions = info.partition("Version definition section")[2].partition("Version needs section")[0]
+    if re.findall(r"\(SONAME\).*?\[([^\]]+)\]", info) != [name]:
+        raise ValueError(f"Unexpected library identity for {name}")
+    definitions = version_section(info, "definition")
     available = set(re.findall(r"\bName: (\S+)", definitions))
     if required - available:
         raise ValueError(f"Missing required ABI versions in {name}")
@@ -70,17 +78,18 @@ def resolve(files):
     bundled = set()
     for path, info in files.items():
         needs = requirements(info)
+        paths = re.findall(r"\((?:RPATH|RUNPATH)\).*?\[([^\]]+)\]", info)
+        dirs = [item for row in paths for item in row.split(":")]
+        if (len(paths) != info.count("(RPATH)") + info.count("(RUNPATH)")
+                or any(not re.fullmatch(r"\$ORIGIN(?:/[\w.+/-]*)?", item) for item in dirs)):
+            raise ValueError("Unexpected loader search path")
         if path.parts[-2:] == ("musl_arm64", "koffi.node") and "libc.musl-aarch64.so.1" in needs:
             twin = path.parent.parent / "linux_arm64" / path.name
             if twin not in files or "libc.so.6" not in requirements(files[twin]):
                 raise ValueError("Missing glibc build of the Koffi addon")
             continue
-        paths = re.findall(r"\((?:RPATH|RUNPATH)\).*?\[([^\]]+)\]", info)
-        dirs = [item for row in paths for item in row.split(":")]
         for name, versions in needs.items():
             for item in dirs:
-                if item != "$ORIGIN" and not item.startswith("$ORIGIN/"):
-                    raise ValueError("Unexpected loader search path")
                 candidate = Path(os.path.normpath(item.replace("$ORIGIN", str(path.parent)))) / name
                 if candidate in files:
                     verify_versions(name, files[candidate], versions)
@@ -98,14 +107,12 @@ def inspect(store, state):
         executable = guest_artifacts.check_tool(name, pin, False, root=store)
         roots.append(next(path for path in executable.parents if path.name == "files"))
     vite = state / "vite-plus" / pins["vp"]["version"]
-    if vite.resolve(strict=True) != vite:
-        raise ValueError("Redirected Vite+ runtime")
-    roots.append(vite)
+    native = vite_native.verify(vite)
     system = defaultdict(set)
     bundled = set()
     count = 0
-    for directory in roots:
-        files = scan(directory)
+    for directory in [*roots, vite]:
+        files = {path: describe(path) for path in native} if directory == vite else scan(directory)
         count += len(files)
         needs, local = resolve(files)
         bundled.update(local)
@@ -115,13 +122,18 @@ def inspect(store, state):
     allowed = {so for package, names in SYSTEM.items() if package in packages for so in names}
     if system.keys() - allowed:
         raise ValueError("Unpackaged system libraries: " + ", ".join(sorted(system.keys() - allowed)))
-    return system, {"runtime_elf_files": count, "bundled_libraries": len(bundled), "system_libraries": len(system),
+    return system, {"runtime_elf_files": count - len(native), "vite_elf_files": len(native),
+                    "bundled_libraries": len(bundled), "system_libraries": len(system),
                     "required_versions": sum(map(len, system.values()))}
+
+
+def verify_loader(readlink):
+    if (readlink("lib") != "usr/lib" or
+            readlink("usr/lib/" + LOADER) != "aarch64-linux-gnu/" + LOADER):
+        raise ValueError("Unexpected path to the Ubuntu ARM64 loader")
 
 
 def verify_system(needs, lookup):
     for name, versions in needs.items():
         info = describe(lookup(name))
-        if re.findall(r"\(SONAME\).*?\[([^\]]+)\]", info) != [name]:
-            raise ValueError(f"Unexpected system library identity for {name}")
         verify_versions(name, info, versions)

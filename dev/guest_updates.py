@@ -17,6 +17,7 @@ import guest_artifacts
 import m4_apt
 import m4_release
 import ubuntu_tools
+import vite_native
 
 AURORA_KEY = ("https://raw.githubusercontent.com/aurora-silicon/ubuntu-aurora/"
               "be0bc74335c507b8a77993522deab16abe7d7a4a/packages/aurora-archive-keyring/keys/aurora-ubuntu-archive.asc")
@@ -78,6 +79,9 @@ def check_npm(pin, suffix=""):
 
 def publisher_pins():
     pins = guest_artifacts.plan("arm64")
+    for pin in vite_native.plan(pins["vp"]["version"]).values():
+        if "url" in pin:
+            pins["vite/" + pin["name"]] = pin
     lock = json.loads(Path(__file__).with_name("playwright").joinpath("package-lock.json").read_text())
     for key, entry in lock["packages"].items():
         if key:

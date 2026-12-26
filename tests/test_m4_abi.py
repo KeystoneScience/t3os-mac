@@ -45,6 +45,27 @@ class LibraryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "identity"):
                 abi.verify_system({"other.so": {"LOCAL_1"}}, Path)
 
+    def test_reverse_version_section_order_is_unambiguous(self):
+        before, after = PROVIDES.split("Version needs section")
+        info = "Version needs section" + after + before
+        self.assertEqual(abi.requirements(info), {"libc.so.6": {"GLIBC_2.17"}})
+        abi.verify_versions("local.so", info, {"LOCAL_1"})
+
+    def test_reject_untrusted_search_paths_even_when_no_resolution_uses_them(self):
+        for paths in ("(RPATH) no value", "(RUNPATH) [relative]", "(RUNPATH) [$ORIGIN:/tmp/other]"):
+            with self.assertRaisesRegex(ValueError, "loader search"):
+                abi.resolve({Path("/app/a"): paths})
+        files = {Path("/app/bin/a"): NEEDS, Path("/app/lib/local.so"): PROVIDES.replace("[local.so]", "[wrong.so]")}
+        with self.assertRaisesRegex(ValueError, "identity"):
+            abi.resolve(files)
+
+    def test_interpreter_links_must_lead_to_the_inspected_library(self):
+        links = {"lib": "usr/lib", "usr/lib/" + abi.LOADER: "aarch64-linux-gnu/" + abi.LOADER}
+        abi.verify_loader(links.get)
+        for key in links:
+            with self.assertRaisesRegex(ValueError, "loader"):
+                abi.verify_loader(dict(links, **{key: "other"}).get)
+
     def test_unexpected_loader_path_and_version_file_stop_the_check(self):
         for text in (NEEDS.replace("/lib/ld-linux-aarch64.so.1", "/other"),
                      NEEDS.replace("$ORIGIN/../lib", "/other"), NEEDS.replace("[local.so]", "[../outside]"),

@@ -287,6 +287,11 @@ def main():
                 targets[name] = check_tool(name, pin, args.action == "install")
             finally:
                 signal.alarm(0)
+    if args.action == "verify" and "vp" in pins:
+        import vite_native
+        folder = ROOT.parent / "state/vite-plus" / pins["vp"]["version"]
+        if folder.exists() or folder.is_symlink():
+            vite_native.verify(folder)
     if directory is not None:
         targets["uvx"] = targets["uv"].with_name("uvx")
         targets["bunx"] = targets["bun"]

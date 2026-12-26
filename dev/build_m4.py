@@ -18,6 +18,7 @@ FILES = (
     "LICENSE", "VERSION", "bin/t3os-doctor", "native/GUIDE.md",
     "dev/m4", "dev/m4_report.py", "dev/m4_platform.py", "dev/m4_release.py", "dev/m4_elf.py", "dev/m4_runtime.py",
     "dev/install_guest.py", "dev/guest_artifacts.py", "dev/guest-artifacts.json",
+    "dev/vite_native.py", "dev/vite-native.json",
     "dev/playwright/package.json", "dev/playwright/package-lock.json",
     "dev/ubuntu_tools.py", "dev/ubuntu-tools.lock", "guest/bin/t3os-guest",
     "guest/bin/t3os-workspace", "guest/bin/t3os-screen", "guest/lib/t3os/guest_browser.py", "guest/lib/t3os/wait_button.py",
