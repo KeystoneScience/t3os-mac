@@ -36,6 +36,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -1212,12 +1213,87 @@ def guest_spaces(box: Box) -> Result:
     return FAIL, "no valid response from the guest space daemon"
 
 
+GUEST_DESKTOP = "lib/t3os/desktop_mcp.py"
+GUEST_SCREEN_TOOLS = {"screen_info", "screenshot", "open_url", "launch"}
+
+
+def guest_settings(home: Path, filename: str) -> str:
+    with ExitStack() as files:
+        fd = None
+        for part, flags in ((home.parent, os.O_DIRECTORY), (home.name, os.O_DIRECTORY), (filename, os.O_NONBLOCK)):
+            fd = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | flags, dir_fd=fd)
+            files.callback(os.close, fd)
+            info = os.fstat(fd)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise PermissionError
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise PermissionError
+        with open(fd, encoding="utf-8", closefd=False) as config:
+            return config.read()
+
+
+def guest_desktop_config(box: Box, root: Path, provider: str) -> Result:
+    base = root.parent.parent
+    current = base / "current"
+    home = base / "state" / provider
+    codex = provider == "codex"
+    variable = "CODEX_HOME" if codex else "CLAUDE_CONFIG_DIR"
+    if root.parent.name != "releases" or box.env.get(variable) != str(home):
+        return FAIL, f"expected {variable} to use the private provider directory"
+    if root.resolve(strict=True) != root or not current.is_symlink() or base / current.readlink() != root:
+        return FAIL, "desktop MCP needs the current link to point to this release"
+    try:
+        if codex:
+            import tomllib
+            config = tomllib.loads(guest_settings(home, "config.toml"))
+            server = config.get("mcp_servers", {}).get("desktop")
+        else:
+            config = json.loads(guest_settings(home, ".claude.json"))
+            disabled = config.get("disabledMcpServers", [])
+            if not isinstance(disabled, list) or not all(isinstance(name, str) for name in disabled):
+                return FAIL, "invalid list of disabled MCP servers"
+            if "desktop" in disabled:
+                return FAIL, "desktop MCP is disabled"
+            server = config.get("mcpServers", {}).get("desktop")
+    except ImportError:
+        return FAIL, "checking Codex settings requires Python 3.11 or newer"
+    except FileNotFoundError:
+        return FAIL, "missing desktop MCP settings"
+    except OSError:
+        return FAIL, "expected private settings owned by this user without redirects"
+    except (AttributeError, TypeError, ValueError, RecursionError):
+        return FAIL, "invalid desktop MCP settings"
+    if not isinstance(server, dict):
+        return FAIL, "missing desktop MCP registration"
+    if server.get("enabled", True) is not True or server.get("disabled", False) is not False:
+        return FAIL, "desktop MCP is disabled"
+    script = str(current / GUEST_DESKTOP)
+    if (server.get("type", "stdio") != "stdio" or "url" in server or server.get("command") != "/usr/bin/python3"
+            or server.get("args") not in ([script], ["-B", script]) or server.get("env", {}) != {}):
+        return FAIL, "expected the packaged desktop MCP command and environment"
+    if codex:
+        for key in ("env_vars", "enabled_tools", "disabled_tools"):
+            values = server.get(key, [])
+            if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+                return FAIL, f"expected a list of names in {key}"
+        required = {"T3OS_SPACES", "T3OS_GUEST_ROOT", "XDG_RUNTIME_DIR"}
+        if not required.issubset(server.get("env_vars", [])):
+            return FAIL, "Codex must pass the private screen environment to desktop MCP"
+        if (GUEST_SCREEN_TOOLS.intersection(server.get("disabled_tools", []))
+                or not GUEST_SCREEN_TOOLS.issubset(server.get("enabled_tools", GUEST_SCREEN_TOOLS))):
+            return FAIL, "required desktop MCP tools are disabled"
+    return OK, "desktop MCP configured for this release"
+
+
 def guest_probe(root: Path) -> dict:
     box = Box(guest=True)
 
     def desktop() -> Result:
-        tools, _ = mcp_tools(["/usr/bin/python3", str(root / "lib/t3os/desktop_mcp.py")], box.env)
-        if not {"screen_info", "screenshot", "open_url", "launch"}.issubset(tools):
+        script = root / GUEST_DESKTOP
+        if not script.is_file() or script.resolve() != script:
+            return FAIL, "missing or redirected desktop MCP script"
+        tools, _ = mcp_tools(["/usr/bin/python3", str(script)], box.env)
+        if not GUEST_SCREEN_TOOLS.issubset(tools):
             return FAIL, "desktop MCP tools/list did not return the required screen tools"
         return OK, f"desktop MCP listed {len(tools)} tools"
 
@@ -1245,6 +1321,8 @@ def guest_probe(root: Path) -> dict:
         "screen.browser": lambda: installed(box.which("t3os-browser"), "bin/t3os-browser", "t3os-browser on PATH"),
         "screen.spaces": lambda: guest_spaces(box),
         "screen.desktop-mcp": desktop,
+        "screen.codex-desktop": lambda: guest_desktop_config(box, root, "codex"),
+        "screen.claude-desktop": lambda: guest_desktop_config(box, root, "claude"),
     }
     results = {}
     for key, check_one in checks.items():
@@ -1327,6 +1405,7 @@ def masker(box: str, names, user: str, private=()) -> Callable[[str], str]:
               (r"\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4}){3,7}\b", "IP")]
     # The name of a project is private too.
     rules.append((rf"(~/(?:{'|'.join(CODE_ROOTS)}|\.t3/worktrees))/[^\s'\",;:)]+", r"\1/[redacted]"))
+    rules.append((r"(?<![\w-])(-(?:home|Users)-)[\w-]+", r"\1[redacted]"))
     # With the domain behind it: a log can have the full name when the PC knows only the short one.
     rules += [(rf"(?i)(?<![\w-]){re.escape(name)}(?:\.[\w-]+)*(?![\w-])", box)
               for name in sorted(set(names) - {"", "local", "localhost", "t3os"}, key=len, reverse=True)]
