@@ -34,6 +34,9 @@ class HostTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
+        old = os.umask(0o077)
+        os.umask(old)
+        self.addCleanup(os.umask, old)
         self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))).resolve()
         self.state = self.root / ".local"
         self.vm = self.state / "lima/t3os"
@@ -104,8 +107,38 @@ class HostTests(unittest.TestCase):
         self.assertEqual(exit.exception.code, 0)
         execute.assert_called_once_with("true", ["true"])
         self.assertTrue((self.state / "heavy.lock").is_file())
+        driver.lima.assert_not_called()
         with patch.object(sys, "argv", ["guest", "shell"]), self.assertRaisesRegex(ValueError, "lead checkout"):
             driver.main()
+
+    def test_host_lock_validates_arguments_and_ignores_vm_but_checks_local_state(self):
+        driver = self.existing_guest()
+        with patch.object(sys, "argv", ["guest", "lock"]), patch.object(sys, "stderr", io.StringIO()), \
+                self.assertRaises(SystemExit) as error:
+            driver.main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertFalse(driver.lock.exists())
+        self.state.chmod(0o770)
+        with patch.object(sys, "argv", ["guest", "lock", "true"]), self.assertRaisesRegex(ValueError, "shared write"):
+            driver.main()
+        driver.lima.assert_not_called()
+
+    def test_stopped_guest_still_checks_isolation_and_private_results(self):
+        driver = self.existing_guest()
+        self.running = False
+        receipt = driver.receipts["create"]
+        receipt.write_text("private-value")
+        with self.assertRaises(SystemExit):
+            driver.health()
+        self.assertNotIn("private-value", self.terminal.getvalue())
+        self.assertIn("Guest: unverified", self.terminal.getvalue())
+        receipt.unlink()
+        override = self.vm.parent / "_config/override.yaml"
+        override.parent.mkdir()
+        override.touch()
+        with self.assertRaises(SystemExit):
+            driver.health()
+        self.assertEqual({call.args[0] for call in driver.lima.call_args_list}, {"list"})
 
     def test_interrupted_create_blocks_start_and_preserves_saved_results(self):
         driver = self.existing_guest()

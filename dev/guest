@@ -122,9 +122,12 @@ def health():
         except (OSError, ValueError, subprocess.SubprocessError):
             current = "unverified"
     if current == "Stopped":
-        creation = guest_host.result(receipts["create"])
-        if (creation and creation[2] != "passed") or not (vm / "disk").is_file() or not (vm / "disk").stat().st_size:
-            current = "incomplete"
+        try:
+            validate_instance()
+        except guest_host.SetupError as error:
+            current = "incomplete" if error.reason == "incomplete-creation" else "unverified"
+        except (OSError, ValueError, subprocess.SubprocessError):
+            current = "unverified"
     print("Guest:", current, flush=True)
     if current in ("incomplete", "unverified"):
         sys.exit("Review dev/guest check and dev/guest report before recovery.")
@@ -566,7 +569,7 @@ def main():
         "check": "Check prerequisites and distinguish a fresh checkout from an existing guest",
         "check-updates": "Compare signed indexes, prebuilt kernel and runtime pins without installing updates",
         "bootstrap": "Set up and verify a new VM once, or report existing state without changing it",
-        "health": "Show disk, lock, installed revision and last smoke result",
+        "health": "Show storage, running jobs, installed revision, smoke and verification results",
         "report": "Print shareable results for HEAD without starting the VM or uploading anything",
         "start": "Start the existing guest without installing anything",
         "stop": "Gracefully stop an idle guest",
@@ -590,7 +593,7 @@ def main():
         "m4-test": "Rehearse the M4 user tools in temporary guest directories",
         "m4-tour": "Record a WebKit desktop demo from the packaged M4 candidate inside the VM",
         "m4-fresh": "Rehearse with a fresh download of the pinned runtimes in the VM",
-        "m4-audit": "Audit the 2.88 GB image and prebuilt kernel and simulate package installation",
+        "m4-audit": "Check the 2.88 GB image, runtime libraries, kernel and proposed package changes",
         "smoke": "Run portable checks on committed HEAD",
         "stack-test": "Test the installed runtimes, doctor, Codex and local T3 server",
         "desktop-test": "Drive two installed browsers and check isolation and teardown",
@@ -608,7 +611,7 @@ def main():
     parser.add_argument("action", choices=actions, metavar="action")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.action in ("bootstrap", "create"):
+    if args.action != "lock":
         os.umask(0o077)
     if args.action in ("report", "check", "bootstrap", "health"):
         if args.command:
@@ -643,6 +646,8 @@ def main():
             parser.error("unexpected workspace arguments")
     if args.command and args.action not in ("run", "lock", "sync", "desktop", "capture", "source", "workspace", "screen"):
         parser.error("unexpected command arguments")
+    if args.action == "lock" and not args.command:
+        parser.error("lock requires a command")
     if args.action in ("run", "source") and not args.command:
         parser.error(f"{args.action} requires a guest command")
     interactive = args.action in ("run", "shell", "mcp", "desktop", "capture", "workspace", "screen")
@@ -653,6 +658,7 @@ def main():
         if guest_host.preflight(root, state, manifest, free) != "new":
             sys.exit("Guest directory already exists. Use start.")
         guest_host.validate_tools(state / "tools")
+    guest_host.local_path(state, directory=True)
     if not state.is_dir():
         sys.exit("Project state missing. See docs/guest-setup.md.")
     if args.action == "stop" and state.parent != root:
@@ -664,14 +670,12 @@ def main():
         access = claim(stack, lease, shared)
         if args.action not in ("shell", "mcp", "desktop", "capture", "workspace", "screen"):
             job = claim(stack, lock)
-        if not interactive and args.action not in ("start", "create") and status() == "Running":
-            maintenance_guard(recover)
         if args.action == "lock":
-            if not args.command:
-                parser.error("lock requires a command")
             os.set_inheritable(access.fileno(), True)
             os.set_inheritable(job.fileno(), True)
             os.execvp(args.command[0], args.command)
+        if not interactive and args.action not in ("start", "create") and status() == "Running":
+            maintenance_guard(recover)
         if args.action == "create":
             return create_vm(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
         current = status()
