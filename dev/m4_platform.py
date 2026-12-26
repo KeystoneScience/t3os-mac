@@ -1,0 +1,122 @@
+import os
+from pathlib import Path
+import platform
+import pwd
+import re
+import stat
+import subprocess
+
+import ubuntu_tools
+
+PACKAGES = """
+bash bc bind9-dnsutils binutils bsdextrautils build-essential ca-certificates cargo cloc
+curl dbus-user-session dbus-x11 feh ffmpeg file fonts-dejavu-core fonts-dejavu-mono
+fonts-liberation2 fonts-noto-color-emoji fonts-noto-core fonts-noto-mono gir1.2-gtk-4.0
+gir1.2-webkit-6.0 git golang-go imagemagick libsecret-1-dev linux-perf nodejs npm openbox
+openssh-client openssl pkg-config python-is-python3 python3 python3-gi python3-pil
+python3-pip python3-pyatspi python3-venv python3-xlib rsync rustc sqlite3 strace time
+tint2 unzip x11-utils x11-xserver-utils xauth xdg-utils xdotool xterm xvfb xz-utils yt-dlp
+zstd
+""".split()
+AURORA = ("aurora-archive-keyring", "aurora-boot", "aurora-firmware", "aurora-userpages",
+          "linux-image-aurora", "update-aura")
+GRAPHICS = ("libgl1-mesa-dri", "libegl-mesa0", "mesa-vulkan-drivers")
+BOARD = b"apple,j773g"
+CHIP = b"apple,t8132"
+NATIVE_NAME = "t3os-m4"
+PROTECTED = re.compile(
+    r"^(?:aurora-|linux-(?:image|modules|headers|firmware|generic|virtual)|grub|update-aura|shim-|"
+    r"dracut|initramfs|flash-kernel|.*mesa|libgbm|libdrm|lvm2|btrfs-progs|cryptsetup|systemd|udev|"
+    r"network-manager|netplan|openssh-server|tailscale|snapd|avahi-daemon|sudo$|ufw$|nftables$)"
+)
+
+
+def dependencies():
+    return sorted(PACKAGES + list(ubuntu_tools.plan("arm64")))
+
+
+def validate_plan(output):
+    changes = []
+    for line in output.splitlines():
+        if line.startswith(("Remv ", "Purg ")):
+            raise ValueError("Package plan contains removals")
+        if line.startswith("Inst "):
+            name = line.split()[1].partition(":")[0]
+            if PROTECTED.search(name):
+                raise ValueError(f"Refusing a platform package change: {name}")
+            if not line.endswith(("[arm64])", "[all])")) and not re.search(r"\[(arm64|all)\]\) \[", line):
+                raise ValueError(f"Unexpected package architecture for {name}")
+            changes.append(name)
+    summary = re.search(r"^(\d+) upgraded, (\d+) newly installed, 0 to remove and \d+ not upgraded\.$", output, re.M)
+    if not summary or sum(map(int, summary.groups())) != len(changes):
+        raise ValueError("Could not verify the complete package simulation")
+    return changes
+
+
+def check_machine(machine, arch, os_release, compatible, kernel, config, pages, command_line):
+    if (machine != "aarch64" or arch != "arm64" or os_release.get("ID") != "ubuntu"
+            or os_release.get("VERSION_ID") != "26.04"):
+        raise ValueError("Expected Ubuntu 26.04 ARM64")
+    ids = compatible.rstrip(b"\0").split(b"\0")
+    if not compatible.endswith(b"\0") or ids[0] != BOARD or CHIP not in ids:
+        raise ValueError("Expected the base M4 Mac mini (j773g, t8132)")
+    if not re.fullmatch(r"[0-9][a-zA-Z0-9.+~-]*-aurora", kernel):
+        raise ValueError("Expected a running Aurora kernel")
+    options = set(config.splitlines())
+    if not {"CONFIG_ARCH_APPLE=y", "CONFIG_ARM64_16K_PAGES=y"} <= options:
+        raise ValueError("Expected a 16 KiB Apple kernel")
+    if pages == 4096:
+        switches = [arg for arg in command_line.split() if arg.startswith("user4k=")]
+        if "CONFIG_ARM64_USER4K_EXPERIMENTAL=y" not in options or switches != ["user4k=on"]:
+            raise ValueError("Unconfirmed 4 KiB compatibility mode")
+    elif pages != 16384:
+        raise ValueError("Unsupported process page size")
+
+
+def read_packages(text):
+    packages = {}
+    for block in text.split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if line[:1].isalpha() and ": " in line)
+        if fields.get("Status") != "install ok installed":
+            continue
+        if fields.get("Architecture") in ("arm64", "all"):
+            packages[fields["Package"]] = fields["Version"]
+    return packages
+
+
+def check_base(packages, kernel):
+    required = (*AURORA, *GRAPHICS, "linux-image-" + kernel)
+    missing = [p for p in required if p not in packages]
+    if missing:
+        raise ValueError("Missing Aurora packages: " + ", ".join(missing))
+    if packages["linux-image-" + kernel] != packages["aurora-userpages"]:
+        raise ValueError("The running kernel and Aurora page support do not match")
+    if len({packages[key] for key in GRAPHICS}) != 1:
+        raise ValueError("Aurora graphics packages disagree on version")
+
+
+def native_base():
+    if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() == 0:
+        raise ValueError("Run as an ordinary user on Aurora Ubuntu ARM64")
+    home = Path.home()
+    info = pwd.getpwuid(os.geteuid())
+    if (home != Path(info.pw_dir) or not re.fullmatch(r"/home/[a-zA-Z0-9][a-zA-Z0-9_.-]*", str(home))
+            or home.resolve(strict=True) != home or home.stat().st_uid != os.geteuid()):
+        raise ValueError("Unexpected home directory")
+    if subprocess.run(["/usr/bin/systemd-detect-virt", "--quiet"], timeout=5).returncode != 1:
+        raise ValueError("Native activation refuses virtual machines and containers")
+    kernel = platform.release()
+    check_machine(platform.machine(), ubuntu_tools.output("/usr/bin/dpkg", "--print-architecture"),
+                  platform.freedesktop_os_release(), Path("/sys/firmware/devicetree/base/compatible").read_bytes(),
+                  kernel, Path("/boot", "config-" + kernel).read_text(), os.sysconf("SC_PAGE_SIZE"),
+                  Path("/proc/cmdline").read_text())
+    packages = read_packages(Path("/var/lib/dpkg/status").read_text())
+    check_base(packages, kernel)
+    missing = sorted(set(dependencies()) - packages.keys())
+    if missing:
+        raise ValueError("Missing userland packages: " + ", ".join(missing))
+    runtime = Path(f"/run/user/{os.getuid()}")
+    if (os.environ.get("XDG_RUNTIME_DIR") != str(runtime) or not (runtime / "bus").is_socket()
+            or runtime.lstat().st_uid != os.getuid() or not stat.S_ISDIR(runtime.lstat().st_mode)):
+        raise ValueError("A systemd user session is required")
+    return home / ".local/share" / NATIVE_NAME

@@ -24,8 +24,8 @@ def link_runtimes(directory):
                    check=True, timeout=120)
 
 
-def stage(target, commit):
-    final = BASE / "current"
+def stage(target, commit, *, base=None, link=None, guide=None):
+    final = (base or BASE) / "current"
     shutil.copytree(SOURCE / "guest/bin", target / "bin")
     for name in ("t3os", "t3os-space"):
         shutil.copy2(LOCAL / "bin" / name, target / "bin")
@@ -50,15 +50,15 @@ def stage(target, commit):
     rc = rc.replace("<file>menu.xml</file>", f"<file>{menu}</file>")
     rc = rc.replace("</keyboard>", '<keybind key="W-a"><action name="ShowMenu"><menu>root-menu</menu></action></keybind></keyboard>')
     (config / "openbox-rc.xml").write_text(rc)
-    shutil.copy2(SOURCE / "guest/GUIDE.md", target / "GUIDE.md")
+    shutil.copy2(guide or SOURCE / "guest/GUIDE.md", target / "GUIDE.md")
     shutil.copy2(SOURCE / "LICENSE", target / "LICENSE")
     (target / "COMMIT").write_text(commit + "\n")
-    link_runtimes(target / "runtime-bin")
+    (link or link_runtimes)(target / "runtime-bin")
 
 
-def configure_agents():
-    state = BASE / "state"
-    current = BASE / "current"
+def configure_agents(base=None):
+    state = (base or BASE) / "state"
+    current = (base or BASE) / "current"
     for folder in ("claude", "codex", "t3", "vite-plus"):
         directory = state / folder
         if directory.resolve() != directory:

@@ -15,8 +15,10 @@ import tarfile
 import tempfile
 import time
 
-HOME = Path("/home/tester")
-BASE = HOME / ".local/share/t3os-guest"
+RELEASE = Path(__file__).resolve().parents[1]
+M4 = (RELEASE / "M4").is_file()
+HOME = Path.home() if M4 else Path("/home/tester")
+BASE = RELEASE.parents[1] if M4 else HOME / ".local/share/t3os-guest"
 RUNTIME = Path(f"/run/user/{os.getuid()}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 LIMIT = 64 * 1024**2
@@ -32,9 +34,13 @@ SECRET = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{
 
 
 def guard():
+    account = pwd.getpwuid(os.geteuid())
     if (sys.platform != "linux" or os.uname().machine != "aarch64" or os.geteuid() == 0
-            or pwd.getpwuid(os.geteuid()).pw_name != "tester" or Path.home() != HOME):
-        raise ValueError("Use the unprivileged ARM64 tester guest")
+            or (not M4 and account.pw_name != "tester") or Path.home() != HOME):
+        raise ValueError("Use the unprivileged ARM64 environment")
+    if M4 and (Path(account.pw_dir) != HOME or BASE.parent != HOME / ".local/share"
+               or not (BASE.name == "t3os-m4" or BASE.name.startswith(".t3os-m4-test-"))):
+        raise ValueError("Unexpected M4 workspace location")
     current = (BASE / "current").resolve(strict=True)
     wrapper = current / "bin/t3os-guest"
     if (current.parent != BASE / "releases" or Path(__file__).resolve() != current / "bin/t3os-workspace"
@@ -60,7 +66,8 @@ def tmux(*args):
     term = os.environ.get("TERM", "")
     if not re.fullmatch(r"[a-zA-Z0-9._+-]{1,64}", term) or term == "dumb":
         term = "xterm-256color"
-    env = dict(HOME=str(HOME), USER="tester", LOGNAME="tester", SHELL="/bin/bash",
+    name = pwd.getpwuid(os.geteuid()).pw_name
+    env = dict(HOME=str(HOME), USER=name, LOGNAME=name, SHELL="/bin/bash",
                PATH="/usr/bin:/bin", LANG="C.UTF-8", XDG_RUNTIME_DIR=str(RUNTIME), TERM=term)
     if args[0] == "attach-session":
         return os.execve(command[0], command, env)

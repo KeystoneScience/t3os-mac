@@ -27,10 +27,10 @@ VERSION = r"\d+\.\d+\.\d+"
 INTEGRITY = r"(?:sha256:[0-9a-f]{64}|sha512-[A-Za-z0-9+/]{85}[AQgw]==)"
 
 
-def plan(arch, names=()):
+def plan(arch, names=(), *, lock=None):
     if arch != "arm64":
         raise ValueError(f"Unsupported guest architecture: {arch}")
-    pins = json.loads(LOCK.read_text())
+    pins = json.loads((lock or LOCK).read_text())
     if not isinstance(pins, dict) or set(pins) != TOOLS or not set(names) <= TOOLS:
         raise ValueError(f"Expected tools from: {', '.join(sorted(TOOLS))}")
     for name, pin in pins.items():
@@ -160,9 +160,9 @@ def verified_binaries(name, exe):
     return binaries
 
 
-def stage(name, pin, dest):
+def stage(name, pin, dest, *, storage=None):
     required = (4096 + 256) * MIB + pin["bytes"] + pin["unpacked_limit"]
-    if shutil.disk_usage(HOME).free < required:
+    if shutil.disk_usage(storage or HOME).free < required:
         raise ValueError(f"Insufficient space for {name} with 4 GiB free")
     dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as work:
@@ -191,13 +191,14 @@ def read_receipt(dest):
     return value
 
 
-def tool_directory(name, pin, entry):
+def tool_directory(name, pin, entry, root=None):
+    root = root or ROOT
     digest = hashlib.sha256(json.dumps(pin, sort_keys=True).encode()).hexdigest()
-    dest = ROOT / f"{name}-{digest}"
+    dest = root / f"{name}-{digest}"
     if dest.is_symlink() or dest.exists():
         return dest
-    legacy = ROOT / name
-    command = ROOT / "bin" / name
+    legacy = root / name
+    command = root / "bin" / name
     if command.is_symlink():
         if not legacy.is_dir() or not command.resolve(strict=True).is_relative_to(legacy / "files"):
             raise ValueError(f"Unexpected link for {name}")
@@ -212,13 +213,13 @@ def tool_directory(name, pin, entry):
     return legacy
 
 
-def check_tool(name, pin, install):
+def check_tool(name, pin, install, *, root=None):
     entry = Path("files") / ("launch" if name == "t3" else pin["entry"])
-    dest = tool_directory(name, pin, entry)
+    dest = tool_directory(name, pin, entry, root)
     if not dest.is_symlink() and not dest.exists():
         if not install:
             raise ValueError(f"Missing installation for {name} at the selected pin")
-        stage(name, pin, dest)
+        stage(name, pin, dest, storage=root)
     elif read_receipt(dest) != receipt(dest / "files", pin):
         raise ValueError(f"{name} differs from its verified installation")
     target = dest / entry
@@ -231,8 +232,8 @@ def check_tool(name, pin, install):
     return target
 
 
-def link_tools(directory, targets):
-    base = ROOT.parent
+def link_tools(directory, targets, *, base=None):
+    base = base or ROOT.parent
     reserved = {"tools", "current", "releases", "state", "work"}
     if (base not in directory.parents or directory.relative_to(base).parts[0] in reserved
             or directory.parent.resolve(strict=True) != directory.parent
