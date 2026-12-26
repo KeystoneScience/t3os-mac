@@ -73,8 +73,9 @@ class GuestStackTests(unittest.TestCase):
 
     def test_doctor(self):
         self.assertIn(Path(ROOT, "COMMIT").read_text().strip(), output("t3os", "info"))
-        self.assertIn("T3 OS guest", output("t3os", "guide"))
-        self.assertIn("dev/guest sync", output("t3os", "update"))
+        candidate = Path(ROOT, "M4").is_file()
+        self.assertIn("T3 OS M4 candidate" if candidate else "T3 OS guest", output("t3os", "guide"))
+        self.assertIn("t3os-m4 prepare" if candidate else "dev/guest sync", output("t3os", "update"))
         host, = json.loads(output("t3os", "doctor", "--share"))
         self.assertEqual(host["name"], "box1")
         self.assertIn("screen.desktop-mcp", host["checks"])

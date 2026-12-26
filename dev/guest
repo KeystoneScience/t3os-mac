@@ -279,6 +279,24 @@ def run_project(action, revision="HEAD"):
     commit = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"],
                                      text=True).strip()
     print(action, commit, flush=True)
+    if action == "m4-package":
+        result = with_source(commit, """
+            timeout 90 python3 -B dev/build_m4.py "$work/kit.deb" >&2
+            test "$(stat -c %s "$work/kit.deb")" -lt 16777216
+            cat "$work/kit.deb"
+        """, 110, stdout=subprocess.PIPE)
+        if not result.stdout.startswith(b"!<arch>\ndebian-binary"):
+            sys.exit("Invalid package returned by the builder")
+        target = state / f"t3os-m4-{commit}.deb"
+        if target.is_symlink() or (target.exists() and target.read_bytes() != result.stdout):
+            sys.exit("A different file occupies the package destination")
+        if not target.exists():
+            with target.open("xb") as output:
+                output.write(result.stdout)
+        print("Package:", target)
+        return
+    if action == "m4-test":
+        return with_source(commit, "timeout 400 python3 -B tests/rehearse_m4.py", 425)
     if action == "verify":
         result = "failed"
         try:
@@ -379,6 +397,8 @@ def main():
         "capture": "Save a PNG of active screen 101 or 102 under .local",
         "screen": "list, watch, or send a key, click or text to a live screen ID",
         "verify": "Run all installed guest checks on HEAD, with optional --stop",
+        "m4-package": "Build the ARM64 application package in the guest and save it under .local",
+        "m4-test": "Rehearse the M4 user tools in temporary guest directories",
         "smoke": "Run portable checks on committed HEAD",
         "stack-test": "Test the installed runtimes, doctor, Codex and local T3 server",
         "desktop-test": "Drive two installed browsers and check isolation and teardown",
