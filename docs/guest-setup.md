@@ -151,7 +151,8 @@ dev/guest tour
   Codex and Claude Code, and two live desktops. If Chrome is installed it
   also tests Playwright headless and on screen, then forces the WebKit
   fallback. `verify --stop` shuts down the idle guest after testing.
-- The bridge test uses two host clients. `sessions` runs the separate
+- The bridge test uses two host clients. It replaces one desktop and
+  checks that the old screen ID no longer accepts input. `sessions` runs the separate
   TigerVNC fixture over Unix sockets. `tour` records two dummy sessions
   to a local MP4. Keep captures, recordings and raw logs out of Git.
 - `dev/guest report` prints local JSON without starting the VM. It shows

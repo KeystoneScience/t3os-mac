@@ -24,8 +24,9 @@ dev/guest m4-kit
   a temporary directory. It reuses verified guest runtimes and Vite+ files.
   The normal native activation command must refuse the VM. The rehearsal
   runs a separate APT simulation against the guest and confirms the installed
-  package database stays unchanged. It tests the clients, desktops, workspace
-  protection and application recovery.
+  package database stays unchanged. It checks the ARM64 executables,
+  bundled libraries and required system library versions. It also tests
+  the clients, desktops, workspace protection and application recovery.
 - `m4-package` writes an ARM64 Debian package under `.local/` with a
   `.sha256` file. Keep its full Git commit and checksum together. The package has
   no maintainer scripts, agent binaries, host settings, logins or boot files.
@@ -44,6 +45,7 @@ the kit there without a Mac. As an ordinary user, export the reviewed
 commit in a fresh directory. Git stamps the commit in `VERSION`.
 
 ```sh
+set -eu
 tests/private-check.sh "$(git rev-parse HEAD)"
 work=$(mktemp -d)
 git archive HEAD -o "$work/source.tar"
@@ -63,9 +65,11 @@ Close workspaces, shells and desktop clients. Use the existing VM.
 
 Keep the results of these tests separate from evidence collected on hardware.
 The VM uses 4 KiB pages and software graphics. Its package tests use the
-VM's system libraries. APT simulation on the actual image covers dependency
-selection only. Physical drivers, first boot, login and model inference are
-outside these tests.
+VM's system libraries. `m4-audit` separately checks the image's library
+names, version definitions and 16 KiB load layouts against the pinned
+tools. It reads files without loading them. APT simulation covers package
+selection only. Physical drivers, first boot, login and model inference
+are outside these tests.
 
 ## Pinned image and update checks
 

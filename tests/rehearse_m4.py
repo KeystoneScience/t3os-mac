@@ -80,7 +80,7 @@ def rehearse(tmp, base, fresh, tour):
     before = status.read_bytes()
     changes = platform.check_install(deb, digest)
     require(status.read_bytes() == before, "Installed package state changed during simulation")
-    print(f"Guest APT simulation proposed {len(changes)} changes. Package database unchanged.", flush=True)
+    print(f"Guest APT simulation passed. Proposed changes: {len(changes)}. Package database unchanged.", flush=True)
     tools.guard()
     commit = runtime.source_commit()
     expected = dict(line.split("=", 1) for line in (ROOT / "VERSION").read_text().splitlines())
