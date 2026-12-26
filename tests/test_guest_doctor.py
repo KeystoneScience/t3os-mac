@@ -122,7 +122,8 @@ class GuestTests(unittest.TestCase):
         self.settings.touch(mode=0o600)
         template = Path(__file__).resolve().parents[1] / "stick/root/etc/claude-code/managed-settings.json"
         self.settings.write_text(template.read_text().replace("/usr/local/lib/t3os/agent-shell.sh", self.shell))
-        for tier in [*doctor.TOOL_TIERS.values(), doctor.LINUX_BUILD, ["codex", "claude", "launch", "t3os-browser"]]:
+        for tier in [*doctor.TOOL_TIERS.values(), doctor.LINUX_BUILD, doctor.GUEST_SCREEN_COMMANDS,
+                     ["codex", "claude", "launch", "t3os-browser"]]:
             for name in tier:
                 (self.bin / (name[-1] if isinstance(name, tuple) else name)).touch(mode=0o755)
         (self.bin / "t3").symlink_to("launch")
@@ -141,10 +142,13 @@ class GuestTests(unittest.TestCase):
         self.use(mock.patch.object(doctor.resource, "setrlimit", side_effect=AssertionError))
         self.disk = self.use(mock.patch.object(doctor.shutil, "disk_usage", return_value=SimpleNamespace(free=4 * 2**30)))
         self.arch = "arm64"
+        self.synced = "yes"
 
         def run(cmd, env):
             if cmd == ["dpkg", "--print-architecture"]:
                 return 0, self.arch, ""
+            if cmd == ["timedatectl", "show", "-p", "NTPSynchronized", "--value"]:
+                return 0, self.synced, ""
             self.assertIn(Path(cmd[0]).name, ("python3", "codex", "claude", "t3", "node"))
             if Path(cmd[0]).name != "python3":
                 self.assertEqual(cmd[1:], ["--version"])
@@ -340,6 +344,14 @@ class GuestTests(unittest.TestCase):
                           ("screen.browser", "t3os-browser"), ("limits.disk", "4 GiB")):
             self.assertEqual(checks[key]["status"], "FAIL")
             self.assertIn(word, checks[key]["detail"])
+
+    def test_clock_is_advisory_but_desktop_commands_are_required(self):
+        self.prepare()
+        for self.synced in ("no", "private-value"):
+            self.assertEqual(self.report(flag="--share")["boot.time-sync"]["status"], "WARN")
+        for name in ("xdotool", "import"):
+            (self.bin / name).unlink()
+        self.assertEqual(self.report(1)["screen.commands"], {"status": "FAIL", "detail": "missing xdotool, import"})
 
     def test_broken_node_is_reported_even_when_it_is_on_path(self):
         self.prepare()

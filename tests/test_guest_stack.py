@@ -77,10 +77,13 @@ class GuestStackTests(unittest.TestCase):
         candidate = Path(ROOT, "M4").is_file()
         self.assertIn("T3 OS M4 candidate" if candidate else "T3 OS guest", output("t3os", "guide"))
         self.assertIn("t3os-m4 prepare" if candidate else "dev/guest sync", output("t3os", "update"))
-        host, = json.loads(output("t3os", "doctor", "--share"))
+        (self.tmp / "types.py").write_text('raise RuntimeError("project module imported")\n')
+        host, = json.loads(output("t3os", "doctor", "--share", cwd=self.tmp))
         self.assertEqual(host["name"], "box1")
         self.assertIn("screen.desktop-mcp", host["checks"])
-        self.assertEqual([key for key, value in host["checks"].items() if value["status"] != "ok"], [])
+        checks = host["checks"]
+        self.assertIn(checks["boot.time-sync"]["status"], ("ok", "WARN"))
+        self.assertEqual([key for key, value in checks.items() if key != "boot.time-sync" and value["status"] != "ok"], [])
 
     def test_development_tools(self):
         code = 'console.log(process.platform + "/" + process.arch)'

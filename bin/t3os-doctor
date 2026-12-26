@@ -1215,6 +1215,7 @@ def guest_spaces(box: Box) -> Result:
 
 GUEST_DESKTOP = "lib/t3os/desktop_mcp.py"
 GUEST_SCREEN_TOOLS = {"screen_info", "screenshot", "open_url", "launch"}
+GUEST_SCREEN_COMMANDS = ("xdotool", "import", "xprop", "xwininfo", "xdpyinfo", "xmodmap", "xauth", "Xvfb", "openbox")
 
 
 def guest_settings(home: Path, filename: str) -> str:
@@ -1302,6 +1303,20 @@ def guest_desktop_config(box: Box, root: Path, provider: str) -> Result:
 def guest_probe(root: Path) -> dict:
     box = Box(guest=True)
 
+    def time_sync() -> Result:
+        code, value, _ = run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], env=box.env)
+        if code or value.strip() not in ("yes", "no"):
+            return WARN, "cannot check local time synchronization"
+        if value.strip() == "no":
+            return WARN, "clock not synchronized"
+        return OK, "clock synchronized"
+
+    def screen_tools() -> Result:
+        missing = [name for name in GUEST_SCREEN_COMMANDS if not box.which(name)]
+        if missing:
+            return FAIL, "missing " + ", ".join(missing)
+        return OK, "desktop commands available"
+
     def desktop() -> Result:
         script = root / GUEST_DESKTOP
         if not script.is_file() or script.resolve() != script:
@@ -1322,6 +1337,7 @@ def guest_probe(root: Path) -> dict:
 
     checks = {
         "manifest.platform": lambda: guest_platform(box),
+        "boot.time-sync": time_sync,
         "limits.disk": disk,
         "limits.open-files": lambda: limits_open_files(box),
         "limits.watchers": lambda: limits_watchers(box),
@@ -1334,6 +1350,7 @@ def guest_probe(root: Path) -> dict:
                                                "agent-shell.sh in BASH_ENV"),
         "screen.browser": lambda: installed(box.which("t3os-browser"), "bin/t3os-browser", "t3os-browser on PATH"),
         "screen.spaces": lambda: guest_spaces(box),
+        "screen.commands": screen_tools,
         "screen.desktop-mcp": desktop,
         "screen.codex-desktop": lambda: guest_desktop_config(box, root, "codex"),
         "screen.claude-desktop": lambda: guest_desktop_config(box, root, "claude"),
