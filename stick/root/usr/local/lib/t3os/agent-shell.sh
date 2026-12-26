@@ -19,9 +19,10 @@ if [[ -n ${T3OS_GUEST_ROOT:-} ]]; then
   fi
   if [[ :$PATH: != *":$T3OS_GUEST_ROOT/bin:"* ]]; then
     export PATH="$T3OS_GUEST_ROOT/bin:$T3OS_GUEST_ROOT/runtime-bin:$NODE_PATH/.bin:$PATH"
-    if [[ -f /opt/google/chrome/.t3os-sha256 ]]; then
-      export PATH="$T3OS_GUEST_ROOT/chrome-bin:$PATH"
-    fi
+  fi
+  if [[ :$PATH: != *":$T3OS_GUEST_ROOT/chrome-bin:"* &&
+    ( -f /opt/google/chrome/.t3os-sha256 || ( -f $T3OS_GUEST_ROOT/M4 && -x /opt/google/chrome/chrome ) ) ]]; then
+    export PATH="$T3OS_GUEST_ROOT/chrome-bin:$PATH"
   fi
   _t3os_state=${T3OS_GUEST_ROOT%/releases/*}/state
   export GOPATH="${GOPATH:-$_t3os_state/go}" CARGO_HOME="${CARGO_HOME:-$_t3os_state/cargo}"

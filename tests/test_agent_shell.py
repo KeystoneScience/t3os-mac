@@ -86,6 +86,32 @@ class AgentShellTests(unittest.TestCase):
                 self.assertEqual(paths.split(":").count(directory), 1)
                 self.assertGreater(paths.split(":").index(directory), paths.split(":").index("/usr/bin"))
 
+    def test_filtered_shell_keeps_the_chrome_wrapper_on_native_and_guest_installs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            app = base / "releases/test"
+            wrapper = app / "chrome-bin/google-chrome"
+            wrapper.parent.mkdir(parents=True)
+            wrapper.touch(mode=0o700)
+            chrome = base / "chrome"
+            chrome.touch(mode=0o700)
+            hook = base / "hook"
+            hook.write_text((ROOT / HOOK[1:]).read_text().replace("/opt/google/chrome", tmp))
+
+            def check():
+                env = dict(T3OS_GUEST_ROOT=str(app), T3OS_SPACES=tmp, BASH_ENV=str(hook), PATH=f"{app}/bin:/usr/bin:/bin")
+                result = subprocess.check_output(["bash", "-eu", "-c", '. "$BASH_ENV"; echo "$PATH"'],
+                                                 env=env, text=True, stdin=subprocess.DEVNULL, timeout=3)
+                return result.strip().split(":")
+
+            self.assertNotIn(str(wrapper.parent), check())
+            for marker in (app / "M4", base / ".t3os-sha256"):
+                marker.touch()
+                paths = check()
+                self.assertEqual(paths[0], str(wrapper.parent))
+                self.assertEqual(paths.count(str(wrapper.parent)), 1)
+                marker.unlink()
+
     def test_shell_follows_screen_without_replacing_user_environment(self):
         settings = json.loads((ROOT / "etc/claude-code/managed-settings.json").read_text())
         self.assertNotIn("CLAUDE_ENV_FILE", settings["env"])

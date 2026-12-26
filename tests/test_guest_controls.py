@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 def load(name):
@@ -169,6 +169,30 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(exc.exception.code, 128 + signal.SIGTERM)
         controller.terminate(signal.SIGHUP, None)
         controller.terminate(signal.SIGTERM, None)
+
+    def test_disconnect_handlers_are_active_before_runtime_setup(self):
+        os.environ["XDG_RUNTIME_DIR"] = str(self.base)
+        handlers = {}
+
+        def interrupt(parent):
+            self.assertEqual(set(handlers), {signal.SIGHUP, signal.SIGINT, signal.SIGTERM})
+            handlers[signal.SIGHUP](signal.SIGHUP, None)
+
+        with patch.object(os, "geteuid", return_value=1001), patch.object(os, "umask"), \
+                patch.object(os, "uname", return_value=Mock(machine="aarch64")), \
+                patch.object(signal, "signal", side_effect=handlers.__setitem__), \
+                patch.object(controller, "runtime_directory", side_effect=interrupt), self.assertRaises(SystemExit) as exc:
+            controller.main()
+        self.assertEqual(exc.exception.code, 128 + signal.SIGHUP)
+
+    def test_late_disconnect_cannot_interrupt_screen_cleanup(self):
+        screens = Mock(auth_paths={1: "test"})
+        screens.create.return_value = 1
+        screens.destroy.side_effect = lambda n: controller.terminate(signal.SIGHUP, None)
+        with patch.object(controller, "run_command", return_value=0), redirect_stderr(io.StringIO()):
+            result = controller.desktop({"SPACES": screens, "display": lambda n: ":101"}, ["true"])
+        screens.destroy.assert_called_once_with(1)
+        self.assertEqual(result, 0)
 
     def test_long_command_rechecks_pending_signals_and_keeps_its_exit_code(self):
         os.environ["T3OS_SPACES"] = str(self.base)
