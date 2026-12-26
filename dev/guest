@@ -29,7 +29,7 @@ lease = state / "sessions.lock"
 last = state / "last-test"
 verified = state / "last-verify"
 receipts = {"smoke": last, "verify": verified}
-for check in ("sessions", "chrome-test", "m4-test", "m4-fresh", "m4-audit", "m4-package"):
+for check in ("sessions", "chrome-test", "check-updates", "m4-test", "m4-fresh", "m4-audit", "m4-package"):
     receipts[check] = state / ("last-" + check)
 tool = state / "tools/bin/limactl"
 env = dict(HOME=str(state), USER=os.environ["USER"], PATH="/usr/bin:/bin:/usr/sbin:/sbin", LIMA_HOME=str(home))
@@ -302,6 +302,10 @@ def run_project(action, revision="HEAD"):
 
 
 def project_step(action, commit):
+    if action == "check-updates":
+        if host_free() <= 23_000_000_000 + 2 * 2**30:
+            sys.exit("Allow 2 GiB above the host storage limit for update checks")
+        return with_source(commit, "timeout 900 python3 -B dev/guest_updates.py", 925)
     if action == "m4-package":
         result = with_source(commit, """
             timeout 90 python3 -B dev/build_m4.py "$work/kit.deb" >&2
@@ -473,6 +477,7 @@ def bootstrap():
 def main():
     actions = {
         "check": "Check prerequisites and distinguish a fresh checkout from an existing guest",
+        "check-updates": "Compare signed indexes, prebuilt kernel and runtime pins without installing updates",
         "bootstrap": "Set up and verify a new VM once, or report existing state without changing it",
         "health": "Show disk, lock, installed revision and last smoke result",
         "report": "Print shareable results for HEAD without starting the VM or uploading anything",

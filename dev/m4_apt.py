@@ -14,22 +14,31 @@ KEYRINGS = {"ubuntu": ("ubuntu-archive-keyring.gpg", "80a36b0a6de2f69f49d2df75ef
             "aurora": ("aurora-archive-keyring.gpg", "ac71f17a2804926c1eb72a64ce000b24121c4804ce6c4954a21ade3d93bb71a3")}
 
 
-def isolated_apt(stage, base):
+def source_definition(name, arch):
+    if arch not in ("arm64", "amd64") or (arch == "amd64" and name != "ubuntu"):
+        raise ValueError("Unsupported package index")
+    url = SOURCES[name] if arch == "arm64" else "https://archive.ubuntu.com/ubuntu"
+    suites, components = (("resolute resolute-updates resolute-security", "main restricted universe")
+                          if name == "ubuntu" else ("aurora", "main"))
+    return (f"Types: deb\nURIs: {url}\nSuites: {suites}\nComponents: {components}\n"
+            f"Signed-By: /usr/share/keyrings/{KEYRINGS[name][0]}")
+
+
+def isolated_apt(stage, base, *, arch="arm64"):
+    if arch not in ("arm64", "amd64"):
+        raise ValueError("Unsupported package index")
     if not all(re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(p)) and p.resolve() == p for p in (stage, base)):
         raise ValueError("Expected direct private staging paths")
     for subdir in ("state/lists/partial", "cache/archives/partial", "empty", "providers", "log"):
         (base / subdir).mkdir(parents=True)
-    for name, url in SOURCES.items():
+    for name in (SOURCES if arch == "arm64" else ("ubuntu",)):
         key, digest = KEYRINGS[name]
         keyring = stage / "usr/share/keyrings" / key
         if hashlib.sha256(keyring.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Unrecognized {name} keyring")
         file = name + ".sources"
         source = (stage / "etc/apt/sources.list.d" / file).read_text().replace("http://ports.", "https://ports.")
-        suites, components = (("resolute resolute-updates resolute-security", "main restricted universe")
-                              if name == "ubuntu" else ("aurora", "main"))
-        expected = (f"Types: deb\nURIs: {url}\nSuites: {suites}\nComponents: {components}\n"
-                    f"Signed-By: /usr/share/keyrings/{key}")
+        expected = source_definition(name, arch)
         if source.strip() != expected:
             raise ValueError(f"Unrecognized {name} sources")
         (base / "providers" / file).write_text(expected.replace(f"/usr/share/keyrings/{key}", str(keyring)) + "\n")
@@ -49,8 +58,9 @@ Dir::State::status "{stage}/var/lib/dpkg/status";
 Dir::Cache "{base}/cache";
 Dir::Log "{base}/log";
 Dir::Bin::dpkg "/usr/bin/false";
-APT::Architecture "arm64";
-APT::Architectures {{ "arm64"; }};
+APT::Architecture "{arch}";
+APT::Architectures {{ "{arch}"; }};
+Acquire::Queue-Mode "access";
 Acquire::Languages "none";
 Acquire::Retries "1";
 Acquire::http::Timeout "25";
@@ -133,11 +143,10 @@ def inspect_update(base, query, kernel):
             "generated_boot_files": "not checked", "installed": False}
 
 
-def simulate(stage, work, package, update=False):
-    if os.geteuid() == 0 or not package.is_file() or package.is_symlink():
-        raise ValueError("An unprivileged session and a regular package are required")
-    base = work / "apt"
-    env = isolated_apt(stage, base)
+def signed_index(stage, base, *, arch="arm64"):
+    if os.geteuid() == 0:
+        raise ValueError("Use an ordinary account to query the indexes")
+    env = isolated_apt(stage, base, arch=arch)
 
     def query(*args):
         return subprocess.run(args, cwd=base, env=env, stdin=subprocess.DEVNULL, capture_output=True,
@@ -148,6 +157,22 @@ def simulate(stage, work, package, update=False):
             or 'Dir::Bin::dpkg "/usr/bin/false";' not in settings):
         raise ValueError("APT isolation failed")
     query("apt-get", "-q", "update")
+    return query
+
+
+def feed_kernel(query):
+    source = query("apt-cache", "--no-all-versions", "show", "linux-image-aurora")
+    kernel = re.search(r"^Depends: linux-image-([^,\s]+)", source, re.M)
+    if not kernel or not m4_platform.KERNEL.fullmatch(kernel[1]):
+        raise ValueError("Missing Aurora kernel candidate")
+    return kernel[1]
+
+
+def simulate(stage, work, package, update=False):
+    if not package.is_file() or package.is_symlink():
+        raise ValueError("A regular package is required")
+    base = work / "apt"
+    query = signed_index(stage, base)
     output = query("apt-get", "-s", "--no-remove", "--no-install-recommends", "install", str(package))
     changes = m4_platform.validate_plan(output)
     provided = set()
@@ -157,13 +182,10 @@ def simulate(stage, work, package, update=False):
     if missing:
         raise ValueError("Simulation did not resolve required packages: " + ", ".join(missing))
     upgraded = re.findall(r"^Inst (\S+) \[", output, re.M)
-    source = query("apt-cache", "--no-all-versions", "show", "linux-image-aurora")
-    kernel = re.search(r"^Depends: linux-image-([^,\s]+)", source, re.M)
-    if not kernel or not m4_platform.KERNEL.fullmatch(kernel[1]):
-        raise ValueError("Missing Aurora kernel candidate")
+    kernel = feed_kernel(query)
     result = {"new_packages_including_kit": len(changes) - len(upgraded), "upgrades": upgraded,
               "dependency_download_bytes": download, "unpacked_dependency_bytes": installed,
-              "removals": 0, "protected_changes": 0, "feed_kernel": kernel[1]}
+              "removals": 0, "protected_changes": 0, "feed_kernel": kernel}
     if update:
-        result["update"] = inspect_update(base, query, kernel[1])
+        result["update"] = inspect_update(base, query, kernel)
     return result

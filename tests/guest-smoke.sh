@@ -23,7 +23,7 @@ PYTHONPATH=tests python3 -m unittest test_jq_plan test_dependency_plan test_inst
   test_version.TextTests test_site.SiteTests.test_letter_is_the_one_in_the_readme \
   test_site.SiteTests.test_prompts_are_the_one_in_the_readme test_site.SiteTests.test_files_on_the_page_exist \
   test_doctor test_t3os test_guest_doctor test_guest_artifacts test_guest_browser test_install_guest test_workspace test_guest_controls \
-  test_guest_host test_m4_cli test_m4_apt test_m4_release test_m4_platform test_m4_image test_m4_boot test_m4_elf test_m4_runtime
+  test_guest_host test_guest_updates test_m4_cli test_m4_apt test_m4_release test_m4_platform test_m4_image test_m4_boot test_m4_elf test_m4_runtime
 tests/test_chrome_package.sh
 shellcheck --severity=warning dev/{install_chrome,chrome-package}.sh tests/test_chrome_package.sh stick/{jq-plan,install-linux-user}.sh tests/guest-smoke.sh \
   stick/root/usr/local/lib/t3os/{agent-shell.sh,panel}
