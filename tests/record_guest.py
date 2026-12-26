@@ -37,12 +37,18 @@ def demonstrate(client, origin, path):
     if m4 and name == "bravo":
         command = "t3os info; " + command
     terminal = f'printf "\\n$ %s\\n\\n" {shlex.quote(command)}; {command}; read -r'
-    client.call("launch", command=shlex.join(["xterm", "-geometry", "90x23+270+205", "-title", title,
+    client.call("launch", command=shlex.join(["xterm", "-geometry", "94x27+145+105", "-title", title,
                                                "-e", "bash", "-ec", terminal]))
     client.title(title)
     time.sleep(1)
     with record(client, path):
-        time.sleep(3)
+        time.sleep(0.8)
+        row, = (line for line in client.call("windows")["text"].splitlines() if line.endswith(title))
+        x, y, width = map(int, row.split()[1:4])
+        mid = x + width // 2
+        client.call("drag", x1=mid, y1=y - 10, x2=mid + 110, y2=y + 50)
+        client.call("move", x=1280, y=750)
+        time.sleep(2.6)
         client.call("key", keys="Return")
         time.sleep(0.5)
         client.call("open_url", url=f"{origin}/{name}")

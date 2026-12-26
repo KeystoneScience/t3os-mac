@@ -40,17 +40,18 @@ class Desktop:
 
 
 class BridgeTest(unittest.TestCase):
+    def open_desktop(self, stack):
+        client = Desktop()
+        stack.callback(client.close)
+        client.send("initialize", protocolVersion="2025-06-18", capabilities={},
+                    clientInfo={"name": "guest_test", "version": "1"})
+        self.assertIn("serverInfo", client.read())
+        return client
+
     def test_two_host_clients(self):
         self.assertIn("Guest: Running", subprocess.check_output([GUEST, "health"], text=True))
         with ExitStack() as stack:
-            clients = []
-            for _ in range(2):
-                client = Desktop()
-                stack.callback(client.close)
-                client.send("initialize", protocolVersion="2025-06-18", capabilities={},
-                            clientInfo={"name": "guest_test", "version": "1"})
-                self.assertIn("serverInfo", client.read())
-                clients.append(client)
+            clients = [self.open_desktop(stack) for _ in range(2)]
             for client in clients:
                 client.send("tools/call", name="screen_info", arguments={})
             displays = []
@@ -83,9 +84,16 @@ class BridgeTest(unittest.TestCase):
                 self.assertEqual(image.read(8), b"\x89PNG\r\n\x1a\n")
             clients[0].close()
             self.assertEqual(clients[0].proc.returncode, 0)
+            replacement = self.open_desktop(stack)
+            replacement.send("tools/call", name="screen_info", arguments={})
+            self.assertIn("DISPLAY=" + displays[0] + ".", replacement.read()["content"][0]["text"])
+            active = subprocess.check_output([GUEST, "screen", "list"], text=True, timeout=10).splitlines()
+            new, = (key for key in active if key.startswith(displays[0][1:] + "-"))
+            self.assertNotEqual(first, new)
             rejected = subprocess.run([GUEST, "screen", "key", first, "Return"], capture_output=True, timeout=10)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn(b"closed or replaced", rejected.stderr)
+            subprocess.run([GUEST, "screen", "key", new, "Escape"], check=True, timeout=10)
             clients[1].send("tools/call", name="screenshot", arguments={})
             self.assertEqual(clients[1].read()["content"][0]["mimeType"], "image/png")
         subprocess.run([GUEST, "lock", "true"], check=True, timeout=10)
