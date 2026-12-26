@@ -347,12 +347,15 @@ def run_project(action, revision="HEAD"):
         return watch_limits()
     if action in ("desktop-test", "stack-test", "tour", "chrome-test", "webkit-test"):
         shell(f'test "$(cat {base}/current/COMMIT)" = {commit} || {{ echo "Run dev/guest sync first" >&2; exit 1; }}')
-    if action == "tour":
-        result = with_source(commit, f"timeout 100 {base}/current/bin/t3os-guest python3 -B tests/record_guest.py",
-                             120, stdout=subprocess.PIPE)
+    if action in ("tour", "m4-tour"):
+        script = f"timeout 100 {base}/current/bin/t3os-guest python3 -B tests/record_guest.py"
+        if action == "m4-tour":
+            script = 'timeout 200 python3 -B tests/rehearse_m4.py --tour >&2 && cat m4-tour.mp4'
+        result = with_source(commit, script, 220, stdout=subprocess.PIPE)
         if result.stdout[4:8] != b"ftyp":
             sys.exit("Guest recording did not return an MP4")
-        with tempfile.NamedTemporaryFile(dir=state, prefix="guest-tour-", suffix=".mp4", delete=False) as movie:
+        prefix = "m4-tour-" if action == "m4-tour" else "guest-tour-"
+        with tempfile.NamedTemporaryFile(dir=state, prefix=prefix, suffix=".mp4", delete=False) as movie:
             movie.write(result.stdout)
             print(movie.name)
         return
@@ -414,6 +417,7 @@ def main():
         "verify": "Run all installed guest checks on HEAD, with optional --stop",
         "m4-package": "Build the ARM64 application package in the guest and save it under .local",
         "m4-test": "Rehearse the M4 user tools in temporary guest directories",
+        "m4-tour": "Record a WebKit desktop demo from the packaged M4 candidate inside the VM",
         "m4-fresh": "Rehearse with a fresh download of the pinned runtimes in the VM",
         "m4-audit": "Download and audit the 2.88 GB public image, then simulate the package install",
         "smoke": "Run portable checks on committed HEAD",

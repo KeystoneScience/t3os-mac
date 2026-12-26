@@ -38,7 +38,7 @@ def package(directory):
     return app
 
 
-def rehearse(tmp, base, fresh):
+def rehearse(tmp, base, fresh, tour):
     app = package(tmp)
     sys.path.insert(0, str(app / "dev"))
     import guest_artifacts as tools
@@ -75,6 +75,11 @@ def rehearse(tmp, base, fresh):
         require((snapshot / "node_modules").is_symlink(), "Fresh Playwright install missing")
         run(*runtime.command(base, "run", ["playwright", "--version"]))
     with runtime.lock(base, "run"):
+        if tour:
+            command = runtime.command(base, "run", ["python3", "-B", "tests/record_guest.py"])
+            with (ROOT / "m4-tour.mp4").open("xb") as movie:
+                run(*command, stdout=movie, timeout=110, env=dict(os.environ, T3OS_BROWSER="webkit"))
+            return
         stack = runtime.command(base, "run", ["python3", "-B", "tests/test_guest_stack.py", "-v"])
         run(*stack, timeout=180, env=dict(os.environ, T3OS_LIVE_TEST="1"))
         for engine in (("chrome", "webkit") if chrome else ("webkit",)):
@@ -121,15 +126,15 @@ def main():
     run("systemd-detect-virt", "--vm", "--quiet")
     os.umask(0o077)
     os.chdir(ROOT)
-    if sys.argv[1:] not in ([], ["--fresh-tools"]):
-        sys.exit("Expected only --fresh-tools")
-    fresh = bool(sys.argv[1:])
+    if sys.argv[1:] not in ([], ["--fresh-tools"], ["--tour"]):
+        sys.exit("Expected --fresh-tools or --tour")
+    fresh = "--fresh-tools" in sys.argv
     min_free = 9 if fresh else 6
     if shutil.disk_usage(Path.home()).free < min_free * 2**30:
         sys.exit(f"Allow at least {min_free} GiB free before rehearsal")
     with tempfile.TemporaryDirectory() as tmp, \
             tempfile.TemporaryDirectory(prefix=".t3os-m4-test-", dir=Path.home() / ".local/share") as app:
-        rehearse(Path(tmp), Path(app), fresh)
+        rehearse(Path(tmp), Path(app), fresh, "--tour" in sys.argv)
 
 
 if __name__ == "__main__":

@@ -28,10 +28,14 @@ def record(client, movie):
 
 def demonstrate(client, origin, path):
     name = client.name
-    title = f"T3 OS  /  {name.title()}  /  Ubuntu ARM64"
+    m4 = Path(os.environ["T3OS_GUEST_ROOT"], "M4").is_file()
+    label = "M4 package in an ARM64 VM" if m4 else "Ubuntu ARM64"
+    title = f"T3 OS  /  {name.title()}  /  {label}"
     command = "t3os doctor" if name == "alpha" else (
         "uname -sm; node -v; bun --version; pnpm --version; uv --version; "
         "go version; rustc --version; codex --version; claude --version; t3 --version")
+    if m4 and name == "bravo":
+        command = "t3os info; " + command
     terminal = f'printf "\\n$ %s\\n\\n" {shlex.quote(command)}; {command}; read -r'
     client.call("launch", command=shlex.join(["xterm", "-geometry", "90x23+270+205", "-title", title,
                                                "-e", "bash", "-ec", terminal]))
