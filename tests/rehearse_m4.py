@@ -72,7 +72,12 @@ def rehearse(tmp, base, fresh, tour):
 
     require(runtime.SOURCE == app, "Expected the packaged runtime")
     deb = tmp / "candidate.deb"
-    platform.check_deb(deb, hashlib.sha256(deb.read_bytes()).hexdigest())
+    digest = hashlib.sha256(deb.read_bytes()).hexdigest()
+    status = Path("/var/lib/dpkg/status")
+    before = status.read_bytes()
+    changes = platform.check_install(deb, digest)
+    require(status.read_bytes() == before, "Installed package state changed during simulation")
+    print(f"Guest APT simulation proposed {len(changes)} changes. Package database unchanged.", flush=True)
     tools.guard()
     commit = runtime.source_commit()
     expected = dict(line.split("=", 1) for line in (ROOT / "VERSION").read_text().splitlines())

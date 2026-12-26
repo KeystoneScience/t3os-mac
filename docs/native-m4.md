@@ -23,7 +23,9 @@ dev/guest m4-kit
 - `m4-test` builds the package twice, compares the bytes and extracts it under
   a temporary directory. It reuses verified guest runtimes and Vite+ files.
   The normal native activation command must refuse the VM. The rehearsal
-  tests the clients, desktops, workspace protection and application recovery.
+  runs a separate APT simulation against the guest and confirms the installed
+  package database stays unchanged. It tests the clients, desktops, workspace
+  protection and application recovery.
 - `m4-package` writes an ARM64 Debian package under `.local/` with a
   `.sha256` file. Keep its full Git commit and checksum together. The package has
   no maintainer scripts, agent binaries, host settings, logins or boot files.
