@@ -28,7 +28,7 @@ class HostTests(unittest.TestCase):
         self.state = self.root / ".local"
         self.vm = self.state / "lima/t3os"
         self.manifest = DEV / "ubuntu-arm64.yaml"
-        self.mocks = self.stack.enter_context(patch.multiple(host.platform, system=lambda: "Darwin", machine=lambda: "arm64"))
+        self.stack.enter_context(patch.multiple(host.platform, system=lambda: "Darwin", machine=lambda: "arm64"))
         self.stack.enter_context(patch.object(os, "geteuid", return_value=501))
         self.output = self.stack.enter_context(patch.object(subprocess, "check_output", return_value=b"1\n"))
         self.call = self.stack.enter_context(patch.object(subprocess, "run", return_value=Mock(returncode=0)))
@@ -60,7 +60,8 @@ class HostTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.preflight()
         self.state.unlink()
-        self.vm.parent.mkdir(parents=True, mode=0o700)
+        self.state.mkdir(mode=0o700)
+        self.vm.parent.mkdir(mode=0o700)
         override = self.vm.parent / "_config/override.yaml"
         override.parent.mkdir(mode=0o700)
         override.touch()
@@ -77,11 +78,20 @@ class HostTests(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_other_guest_is_never_reused(self):
+        self.state.mkdir(mode=0o700)
+        self.vm.parent.mkdir(mode=0o700)
         other = self.vm.parent / "other"
         other.mkdir(parents=True)
         (other / "lima.yaml").touch()
         with self.assertRaisesRegex(ValueError, "second VM"):
             self.preflight()
+
+    def test_shared_state_refused_without_changing_it(self):
+        self.state.mkdir()
+        self.state.chmod(0o770)
+        with self.assertRaisesRegex(ValueError, "shared write"):
+            self.preflight()
+        self.assertEqual(self.state.stat().st_mode & 0o777, 0o770)
 
     def archive(self, redirect=False):
         archive = self.root / "test.tgz"

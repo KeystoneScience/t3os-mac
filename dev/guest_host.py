@@ -151,6 +151,7 @@ def save_result(path, commit, outcome):
     with tempfile.TemporaryDirectory(dir=path.parent) as staging:
         pending = Path(staging) / "result"
         pending.write_text(f"{datetime.now(timezone.utc).isoformat()} {commit} {outcome}\n")
+        pending.chmod(0o600)
         pending.replace(path)
 
 
@@ -176,4 +177,5 @@ def export_package(path, contents):
             if not dest.exists():
                 pending = Path(tmp) / dest.name
                 pending.write_bytes(data)
+                pending.chmod(0o600)
                 os.link(pending, dest)
