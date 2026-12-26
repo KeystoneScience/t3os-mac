@@ -1,15 +1,21 @@
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import urllib.request
 import uuid
+import zipfile
 
+import build_m4
 import guest_artifacts
+import m4_apt
 import m4_boot as boot
 import m4_platform
 import m4_release as release
@@ -26,6 +32,33 @@ ROOT_FILES = ("usr/lib/os-release", "usr/lib/aurora-boot/aura.bin", "usr/lib/aur
 def reserve(directory, amount):
     if shutil.disk_usage(directory).free < 4 * GIB + 256 * MIB + amount:
         raise ValueError("Image audit would leave less than 4 GiB free")
+
+
+def download_image(work, model):
+    asset = model["payloadArtifact"]
+    reserve(work, asset["sizeBytes"] + 5 * GIB)
+    path = work / "ubuntu.zip"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), release.ReleaseOnly())
+    with path.open("xb") as out:
+        for i, part in enumerate(asset["parts"]):
+            name = f"{release.ARCHIVE}.part{i:02d}"
+            if part["fileName"] != name or part["sourceURL"] != release.RELEASE + name:
+                raise ValueError("Unexpected release part")
+            remaining = part["sizeBytes"]
+            digest = hashlib.sha256()
+            with opener.open(release.RELEASE + name, timeout=45) as source:
+                while block := source.read(min(MIB, remaining + 1)):
+                    remaining -= len(block)
+                    if remaining < 0:
+                        raise ValueError("Image download exceeded its declared size")
+                    out.write(block)
+                    digest.update(block)
+                    if out.tell() % (64 * MIB) == 0:
+                        reserve(work, 5 * GIB)
+            if remaining or "sha256:" + digest.hexdigest() != part["sha256"]:
+                raise ValueError("Downloaded image part differs from the signed release")
+            print(f"Verified part {i + 1} of {len(asset['parts'])}", file=sys.stderr, flush=True)
+    return path
 
 
 def materialize(package, name, directory):
@@ -159,21 +192,34 @@ def main():
     parser.add_argument("--fetch", action="store_true", help="fetch only the catalog and metadata")
     parser.add_argument("--catalog", type=Path)
     parser.add_argument("--metadata", type=Path)
-    parser.add_argument("payload", type=Path)
+    parser.add_argument("--download", action="store_true", help="download the reviewed ZIP in the VM for this audit")
+    parser.add_argument("--simulate", action="store_true", help="query signed package indexes and simulate the T3 install")
+    parser.add_argument("payload", type=Path, nargs="?")
     args = parser.parse_args()
+    if args.download == bool(args.payload):
+        parser.error("Specify the ZIP file or --download")
     guest_artifacts.guard()
     subprocess.run(["/usr/bin/systemd-detect-virt", "--vm", "--quiet"], check=True, timeout=5)
+    signal.signal(signal.SIGTERM, guest_artifacts.interrupted)
+    signal.signal(signal.SIGHUP, guest_artifacts.interrupted)
     os.umask(0o077)
     model, row = release.release_data(args)
-    with release.verified_zip(args.payload, model, row) as package, \
-            tempfile.TemporaryDirectory(prefix=".audit-", dir=Path.home()) as tmp:
-        report = inspect(package, Path(tmp))
+    with tempfile.TemporaryDirectory(prefix=".audit-", dir=Path.home()) as tmp:
+        work = Path(tmp)
+        path = download_image(work, model) if args.download else args.payload
+        with release.verified_zip(path, model, row) as package:
+            report = inspect(package, work)
+        if args.simulate:
+            reserve(work, GIB)
+            deb = work / "t3os-m4.deb"
+            build_m4.build(deb)
+            report["simulation"] = m4_apt.simulate(work / "stage", work, deb)
         print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
         sys.exit(f"Image audit failed: {exc}" if isinstance(exc, ValueError) else
                  f"Image audit failed ({type(exc).__name__})")

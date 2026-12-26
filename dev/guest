@@ -297,6 +297,18 @@ def run_project(action, revision="HEAD"):
         return
     if action == "m4-test":
         return with_source(commit, "timeout 400 python3 -B tests/rehearse_m4.py", 425)
+    if action == "m4-audit":
+        if host_free() <= 23_000_000_000 + 10 * 2**30:
+            sys.exit("Allow 10 GiB of temporary growth above the host storage limit")
+        return with_source(commit, """
+            test "$(df -B1 --output=avail "$HOME" | tail -1)" -gt 12884901888 || {
+                echo 'Allow 12 GiB of free guest storage for the image audit' >&2; exit 1;
+            }
+            timeout 120 python3 -m pip --isolated --disable-pip-version-check install --quiet --no-deps \
+                --require-hashes --only-binary :all: --platform any --no-compile --no-cache-dir \
+                --target "$work/readers" -r dev/m4-image-requirements.txt
+            PYTHONPATH="$work/readers" timeout 1800 python3 -B dev/m4_image.py --fetch --download --simulate
+        """, 1960)
     if action == "verify":
         result = "failed"
         try:
@@ -399,6 +411,7 @@ def main():
         "verify": "Run all installed guest checks on HEAD, with optional --stop",
         "m4-package": "Build the ARM64 application package in the guest and save it under .local",
         "m4-test": "Rehearse the M4 user tools in temporary guest directories",
+        "m4-audit": "Download and audit the 2.88 GB public image, then simulate the package install",
         "smoke": "Run portable checks on committed HEAD",
         "stack-test": "Test the installed runtimes, doctor, Codex and local T3 server",
         "desktop-test": "Drive two installed browsers and check isolation and teardown",

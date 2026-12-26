@@ -1,0 +1,105 @@
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+
+import m4_platform
+
+SOURCES = {"ubuntu": "https://ports.ubuntu.com/ubuntu-ports", "aurora": "https://aurorasilicon.org/ubuntu-aurora/testing"}
+KEYRINGS = {"ubuntu": ("ubuntu-archive-keyring.gpg", "80a36b0a6de2f69f49d2df75ef473ccde121e9e190b9ea01d20a4f63778d5c31"),
+            "aurora": ("aurora-archive-keyring.gpg", "ac71f17a2804926c1eb72a64ce000b24121c4804ce6c4954a21ade3d93bb71a3")}
+
+
+def isolated_apt(stage, base):
+    if not all(re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(p)) and p.resolve() == p for p in (stage, base)):
+        raise ValueError("Expected direct private staging paths")
+    for subdir in ("state/lists/partial", "cache/archives/partial", "empty", "providers", "log"):
+        (base / subdir).mkdir(parents=True)
+    for name, url in SOURCES.items():
+        key, digest = KEYRINGS[name]
+        keyring = stage / "usr/share/keyrings" / key
+        if hashlib.sha256(keyring.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"Unrecognized {name} keyring")
+        file = name + ".sources"
+        source = (stage / "etc/apt/sources.list.d" / file).read_text().replace("http://ports.", "https://ports.")
+        suites, components = (("resolute resolute-updates resolute-security", "main restricted universe")
+                              if name == "ubuntu" else ("aurora", "main"))
+        expected = (f"Types: deb\nURIs: {url}\nSuites: {suites}\nComponents: {components}\n"
+                    f"Signed-By: /usr/share/keyrings/{key}")
+        if source.strip() != expected:
+            raise ValueError(f"Unrecognized {name} sources")
+        (base / "providers" / file).write_text(expected.replace(f"/usr/share/keyrings/{key}", str(keyring)) + "\n")
+    config = base / "apt.conf"
+    config.write_text(f"""Dir::Etc::main "/dev/null";
+Dir::Etc::parts "{base}/empty";
+Dir::Etc::preferences "{stage}/etc/apt/preferences.d/aurora.pref";
+Dir::Etc::preferencesparts "{base}/empty";
+Dir::Etc::sourcelist "/dev/null";
+Dir::Etc::sourceparts "{base}/providers";
+Dir::Etc::trustedparts "{base}/empty";
+Dir::Etc::trusted "/dev/null";
+Dir::Etc::netrc "/dev/null";
+Dir::Etc::netrcparts "{base}/empty";
+Dir::State "{base}/state";
+Dir::State::status "{stage}/var/lib/dpkg/status";
+Dir::Cache "{base}/cache";
+Dir::Log "{base}/log";
+Dir::Bin::dpkg "/usr/bin/false";
+APT::Architecture "arm64";
+APT::Architectures {{ "arm64"; }};
+Acquire::Languages "none";
+Acquire::Retries "1";
+Acquire::http::Timeout "25";
+Acquire::https::Timeout "25";
+APT::Update::Error-Mode "any";
+""")
+    return dict(APT_CONFIG=str(config), HOME=str(base), LC_ALL="C", PATH="/usr/bin:/bin")
+
+
+def package_sizes(output, query):
+    changes = dict(re.findall(r"^Inst (\S+) (?:\[\S+\] )?\((\S+)", output, re.M))
+    if "t3os-m4" not in changes:
+        raise ValueError("Simulation did not include the candidate")
+    del changes["t3os-m4"]
+    if not changes:
+        return 0, 0
+    records = query("apt-cache", "--no-all-versions", "show", *(f"{k}={v}" for k, v in changes.items()))
+    download = installed = 0
+    for block in records.strip().split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if line[:1].isalpha() and ": " in line)
+        if fields["Architecture"] not in ("all", "arm64") or changes.pop(fields["Package"], None) != fields["Version"]:
+            raise ValueError("Unexpected package in the resolved Ubuntu set")
+        download += int(fields["Size"])
+        installed += int(fields["Installed-Size"]) * 1024
+    if changes:
+        raise ValueError("Missing archive metadata for a resolved package")
+    return download, installed
+
+
+def simulate(stage, work, package):
+    if os.geteuid() == 0 or not package.is_file() or package.is_symlink():
+        raise ValueError("An unprivileged session and a regular package are required")
+    base = work / "apt"
+    env = isolated_apt(stage, base)
+
+    def query(*args):
+        return subprocess.run(args, cwd=base, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=240, check=True).stdout
+
+    settings = query("apt-config", "dump")
+    if ("-Invoke" in settings or f'Dir::State::status "{stage}/var/lib/dpkg/status";' not in settings
+            or 'Dir::Bin::dpkg "/usr/bin/false";' not in settings):
+        raise ValueError("APT isolation failed")
+    query("apt-get", "-q", "update")
+    output = query("apt-get", "-s", "--no-remove", "--no-upgrade", "--no-install-recommends", "install", str(package))
+    changes = m4_platform.validate_plan(output)
+    download, installed = package_sizes(output, query)
+    upgraded = re.findall(r"^Inst (\S+) \[", output, re.M)
+    source = query("apt-cache", "--no-all-versions", "show", "linux-image-aurora")
+    kernel = re.search(r"^Depends: linux-image-([0-9][a-zA-Z0-9.-]*-aurora) ", source, re.M)
+    if not kernel:
+        raise ValueError("Missing Aurora kernel candidate")
+    return {"new_packages_including_kit": len(changes) - len(upgraded), "upgrades": upgraded,
+            "dependency_download_bytes": download, "unpacked_dependency_bytes": installed,
+            "removals": 0, "protected_changes": 0, "feed_kernel": kernel[1]}
