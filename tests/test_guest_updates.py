@@ -9,6 +9,14 @@ import guest_updates as updates
 
 
 class UpdateTests(unittest.TestCase):
+    def test_uv_uses_a_numeric_tag_for_the_pinned_release(self):
+        pin = updates.guest_artifacts.plan("arm64")["uv"]
+        asset = {"browser_download_url": pin["url"], "digest": pin["integrity"], "size": pin["bytes"]}
+        release = {"tag_name": pin["version"], "assets": [asset], "draft": False, "prerelease": False}
+        with patch.object(updates, "metadata", side_effect=[{"tag_name": "9.9.9"}, release]) as query:
+            self.assertEqual(updates.check_github(pin), "9.9.9")
+            self.assertTrue(query.call_args.args[0].endswith("/tags/" + pin["version"]))
+
     def test_github_latest_never_replaces_a_pin(self):
         pin = updates.guest_artifacts.plan("arm64")["t3"]
         asset = {"browser_download_url": pin["url"], "digest": pin["integrity"], "size": pin["bytes"]}

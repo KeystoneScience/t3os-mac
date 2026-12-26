@@ -33,15 +33,15 @@ def version(value):
 
 def check_github(pin):
     location = urlsplit(pin["url"])
-    match = re.fullmatch(r"/([\w.-]+/[\w.-]+)/releases/download/v([^/]+)/[^/]+", location.path)
-    if location.netloc != "github.com" or not match or match[2] != pin["version"]:
+    match = re.fullmatch(r"/([\w.-]+/[\w.-]+)/releases/download/([^/]+)/[^/]+", location.path)
+    if location.netloc != "github.com" or not match or match[2].removeprefix("v") != pin["version"]:
         raise ValueError("Unexpected GitHub download location")
     url = GITHUB + match[1] + "/releases/"
     data = metadata(url + "latest")
     latest = version(data["tag_name"].removeprefix("v"))
     if latest != pin["version"]:
-        data = metadata(url + "tags/v" + pin["version"])
-    if data["tag_name"] != "v" + pin["version"] or data["draft"] or data["prerelease"]:
+        data = metadata(url + "tags/" + match[2])
+    if data["tag_name"] != match[2] or data["draft"] or data["prerelease"]:
         raise ValueError("Pinned GitHub release unavailable")
     asset, = [a for a in data["assets"] if a["browser_download_url"] == pin["url"]]
     if asset["size"] != pin["bytes"] or asset["digest"] != pin["integrity"]:
