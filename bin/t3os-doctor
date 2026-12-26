@@ -1255,7 +1255,8 @@ def guest_probe(root: Path) -> dict:
         results[key] = {"status": status, "detail": detail}
         if key == "manifest.platform" and status == FAIL:
             break
-    return {"name": "guest", "os": f"{box.system} {platform.machine()}", "checks": results}
+    name = "m4" if (root / "M4").is_file() else "guest"
+    return {"name": name, "os": f"{box.system} {platform.machine()}", "checks": results}
 
 
 def probe() -> dict:
@@ -1349,7 +1350,7 @@ def mask(host: dict, number: int) -> dict:
     box = f"box{number}"
     names = {host["name"].rpartition("@")[2], host.get("hostname", ""), host.get("hostname", "").split(".")[0]}
     user = host.get("user", "")
-    if host["name"] == "guest" and "T3OS_GUEST_ROOT" in os.environ:
+    if host["name"] in ("guest", "m4") and "T3OS_GUEST_ROOT" in os.environ:
         names = {socket.gethostname(), socket.gethostname().split(".")[0]}
         user = pwd.getpwuid(os.getuid()).pw_name
     clean = masker(box, names, user)
@@ -1387,7 +1388,7 @@ def render(hosts: List[dict], color: bool) -> str:
 
 def main() -> int:
     guest = os.environ.get("T3OS_GUEST_ROOT")
-    parser = argparse.ArgumentParser(description="Check this guest." if guest is not None else
+    parser = argparse.ArgumentParser(description="Check this local T3 OS environment." if guest is not None else
                                      "Check that boxes are ready for unattended agent work.")
     parser.add_argument("hosts", nargs="*", help=argparse.SUPPRESS if guest is not None else
                         "SSH targets; `local` is this box (default)")
@@ -1397,7 +1398,7 @@ def main() -> int:
     if guest is not None:
         allowed = {"--json", "--share", "-h", "--help", "local"}
         if not Path(guest).is_absolute() or set(sys.argv[1:]) - allowed or sys.argv[1:].count("local") > 1:
-            parser.error("Use the guest wrapper to check only this guest.")
+            parser.error("This wrapper can check only the local environment.")
     args = parser.parse_args()
     if guest is not None:
         hosts = [guest_probe(Path(guest))]

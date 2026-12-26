@@ -70,6 +70,13 @@ class GuestTests(unittest.TestCase):
         self.assertEqual(self.command(t3os, "update", "start")[0], 1)
         self.assertEqual(self.command(t3os, "feedback", "send", "private-value", "--shown")[0], 1)
 
+    def test_m4_mode_reports_local_updates_and_sanitizes_names(self):
+        self.prepare()
+        (self.root / "M4").touch()
+        self.assertIn("t3os-m4 prepare", self.command(t3os, "update")[1])
+        self.assertEqual(json.loads(self.command(doctor, "--json")[1])[0]["name"], "m4")
+        self.assertEqual(json.loads(self.command(doctor, "--share")[1])[0]["name"], "box1")
+
     def test_doctor_executes_the_installed_command(self):
         for path in (self.bin / "t3os-doctor", t3os.DOCTOR):
             with mock.patch.object(os, "execv", side_effect=SystemExit(0)) as execute:

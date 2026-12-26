@@ -84,6 +84,19 @@ def check_elf(path: Path, page_size: int = 16384) -> None:
         raise ValueError(f"Cannot open or read ELF without following symlinks: {error.strerror}") from error
 
 
+def check_tree(directory: Path) -> int:
+    count = 0
+    for path in directory.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as file:
+            if file.read(4) != b"\x7fELF":
+                continue
+        check_elf(path)
+        count += 1
+    return count
+
+
 def main():
     parser = argparse.ArgumentParser(description="Check AArch64 ELF load layouts without executing files.")
     parser.add_argument("--page-size", type=int, choices=PAGE_SIZES, default=16384,

@@ -56,6 +56,14 @@ class PlatformTests(unittest.TestCase):
                                row("stale", "arm64", "deinstall ok config-files")])
         self.assertEqual(platform.read_packages(status), {"kernel": "1", "data": "1"})
 
+    def test_virtual_user_packages_are_distinct_from_platform_packages(self):
+        provided = set()
+        status = ("Package: pkgconf\nArchitecture: arm64\nStatus: install ok installed\nVersion: 1\n"
+                  "Provides: pkg-config (= 1), example:arm64, linux-image-aurora\n")
+        packages = platform.read_packages(status, provided)
+        self.assertTrue({"example", "pkg-config"} <= provided)
+        self.assertNotIn("linux-image-aurora", packages)
+
     def test_apt_forbids_boot_network_and_driver_changes(self):
         summary = "0 upgraded, 1 newly installed, 0 to remove and 1 not upgraded."
         for package in ("linux-image-generic", "linux-modules-extra", "linux-image-aurora", "update-aura",

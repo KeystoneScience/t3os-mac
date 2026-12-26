@@ -747,7 +747,7 @@ def guest(root: Path, argv: List[str]) -> int:
         if len(argv) == 2:
             text = section(text, argv[1])
             if not text:
-                raise Stop("No matching guest topic. Run t3os guide to see all sections.")
+                raise Stop("No matching topic. Run t3os guide to see all sections.")
         print(text)
     elif command == "update":
         if argv == ["update", "--notice"]:
@@ -758,7 +758,7 @@ def guest(root: Path, argv: List[str]) -> int:
             print("Run dev/guest sync on the host to update this guest.")
         return 0 if argv[1:] in ([], ["show"]) else 1
     elif command == "feedback":
-        raise Stop("External feedback is disabled in the guest.")
+        raise Stop("External feedback is disabled in this environment.")
     else:
         print("Usage: t3os info | guide [topic] | doctor [--json | --share] | update")
         return 0 if argv in ([], ["-h"], ["--help"]) else 2
@@ -770,8 +770,7 @@ def main() -> int:
         try:
             return guest(Path(os.environ["T3OS_GUEST_ROOT"]), sys.argv[1:])
         except (Stop, OSError) as error:
-            print(error if isinstance(error, Stop) else "Guest files unavailable. Run dev/guest sync on the host.",
-                  file=sys.stderr)
+            print(error if isinstance(error, Stop) else "Files unavailable. Check the installed revision.", file=sys.stderr)
             return 1
     if sys.argv[1:2] == ["doctor"]:
         os.execv(str(DOCTOR), [str(DOCTOR), *sys.argv[2:]])

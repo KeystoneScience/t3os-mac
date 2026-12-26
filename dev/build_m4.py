@@ -3,19 +3,19 @@ import hashlib
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
-from m4_platform import dependencies
+from m4_platform import dependencies, source_version
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "LICENSE", "VERSION", "bin/t3os-doctor", "native/GUIDE.md",
     "dev/m4", "dev/m4_platform.py", "dev/m4_release.py", "dev/m4_elf.py", "dev/m4_runtime.py",
     "dev/install_guest.py", "dev/guest_artifacts.py", "dev/guest-artifacts.json",
+    "dev/playwright/package.json", "dev/playwright/package-lock.json",
     "dev/ubuntu_tools.py", "dev/ubuntu-tools.lock", "guest/bin/t3os-guest",
     "guest/bin/t3os-workspace", "guest/bin/t3os-screen", "guest/lib/t3os/guest_browser.py",
     "stick/root/etc/claude-code/managed-settings.json", "stick/root/etc/xdg/t3os",
@@ -44,12 +44,12 @@ def build(output):
     if output.exists() or output.is_symlink() or not output.name.endswith(".deb"):
         raise ValueError("Choose a new .deb output path")
     version = ROOT / "VERSION"
-    data = dict(line.split("=", 1) for line in version.read_text().splitlines())
+    data = source_version(version)
     commit = data["commit"]
-    if not re.fullmatch("[a-f0-9]{40}", commit) or data["version"] != "0.0.4" or (ROOT / ".git").exists():
+    if (ROOT / ".git").exists():
         raise ValueError("Build from a git archive of the reviewed commit")
     epoch = int(version.stat().st_mtime)
-    revision = f"0.0.4~m4.{epoch}.{commit[:12]}"
+    revision = f"{data['version']}~m4.{epoch}.{commit[:12]}"
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp) / "stage"
         control = stage / "DEBIAN"

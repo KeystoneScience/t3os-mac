@@ -15,6 +15,23 @@ loader.exec_module(browser)
 
 
 class BrowserTests(unittest.TestCase):
+    def test_m4_defaults_to_webkit_and_checks_the_requested_chrome_package(self):
+        with mock.patch.object(browser, "M4", True), mock.patch.dict(browser.os.environ, T3OS_BROWSER="auto"), \
+                mock.patch.object(browser.os, "access", return_value=True), \
+                mock.patch.object(browser.os.path, "isfile", return_value=False), \
+                mock.patch.object(browser.Path, "resolve", return_value=Path(browser.CHROME)), \
+                mock.patch.object(browser.os, "stat", return_value=SimpleNamespace(st_uid=0)), \
+                mock.patch.object(browser.subprocess, "run") as query:
+            self.assertEqual(browser.engine(), "WebKit")
+            query.assert_not_called()
+            browser.os.environ["T3OS_BROWSER"] = "chrome"
+            query.return_value = SimpleNamespace(returncode=0, stdout=b"installed amd64")
+            with self.assertRaisesRegex(ValueError, "ARM64"):
+                browser.engine()
+            query.side_effect = [SimpleNamespace(returncode=0, stdout=data)
+                                 for data in (b"installed arm64", b"/opt/google/chrome/chrome\n")]
+            self.assertEqual(browser.engine(), "Chrome")
+
     def test_blank_and_self_test_have_no_url(self):
         self.assertEqual(vars(browser.arguments([])), {"url": None, "self_test": False})
         self.assertEqual(vars(browser.arguments(["--self-test"])), {"url": None, "self_test": True})

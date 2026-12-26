@@ -16,6 +16,11 @@ class PackageSimulationTests(unittest.TestCase):
         records = ("Package: jq\nArchitecture: arm64\nVersion: 1.8.1\nSize: 20\nInstalled-Size: 2\n\n"
                    "Package: fonts\nArchitecture: all\nVersion: 2\nSize: 40\nInstalled-Size: 7\n")
         self.assertEqual(apt.package_sizes(output, lambda *args: records), (60, 9 * 1024))
+        provided = set()
+        self.assertEqual(apt.package_sizes(output.replace("Inst jq ", "Inst jq:arm64 "),
+                                          lambda *args: records + "Provides: demo (= 1)\n", provided),
+                         (60, 9 * 1024))
+        self.assertEqual(provided, {"demo"})
         for data in (records.split("\n\n")[0], records.replace("arm64", "amd64"), records.replace("1.8.1", "1")):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 apt.package_sizes(output, lambda *args: data)

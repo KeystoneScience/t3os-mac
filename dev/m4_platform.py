@@ -26,6 +26,7 @@ GRAPHICS = ("libgl1-mesa-dri", "libegl-mesa0", "mesa-vulkan-drivers")
 BOARD = b"apple,j773g"
 CHIP = b"apple,t8132"
 NATIVE_NAME = "t3os-m4"
+KERNEL = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?(-[0-9]+-aurora|-aurora[0-9]+)")
 PROTECTED = re.compile(
     r"^(?:aurora-|aura$|u-?boot|asahi-|linux-(?:image|modules|headers|firmware|generic|virtual|base)|"
     r"grub|update-aura|shim-|os-prober|alsa-ucm-conf|firmware-|"
@@ -33,6 +34,13 @@ PROTECTED = re.compile(
     r"network-manager|netplan|openssh-server|tailscale|snapd|avahi-daemon|sudo$|ufw$|nftables$|"
     r"parted$|gdisk$|mdadm$|wpasupplicant$|wireless-regdb$|networkd-|linux-signed-)"
 )
+
+
+def source_version(path):
+    fields = dict(line.split("=", 1) for line in path.read_text().splitlines())
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", fields["version"]) or not re.fullmatch("[0-9a-f]{40}", fields["commit"]):
+        raise ValueError("Use an archive of the reviewed T3 OS commit")
+    return fields
 
 
 def dependencies():
@@ -93,7 +101,7 @@ def identity(machine, arch, os_release, compatible):
 
 def check_machine(machine, arch, os_release, compatible, kernel, config, pages, command_line):
     identity(machine, arch, os_release, compatible)
-    if not re.fullmatch(r"[0-9][a-zA-Z0-9.+~-]*-aurora[0-9]*", kernel):
+    if not KERNEL.fullmatch(kernel) or len(kernel) > 64:
         raise ValueError("Expected a running Aurora kernel")
     options = set(config.splitlines())
     if not {"CONFIG_ARCH_APPLE=y", "CONFIG_ARM64_16K_PAGES=y"} <= options:
@@ -106,7 +114,12 @@ def check_machine(machine, arch, os_release, compatible, kernel, config, pages, 
         raise ValueError("Unsupported process page size")
 
 
-def read_packages(text):
+def provides(fields):
+    return {part.strip().split()[0].partition(":")[0]
+            for part in fields.get("Provides", "").split(",") if part.strip()}
+
+
+def read_packages(text, provided=None):
     packages = {}
     for block in text.split("\n\n"):
         fields = dict(line.split(": ", 1) for line in block.splitlines() if line[:1].isalpha() and ": " in line)
@@ -114,6 +127,8 @@ def read_packages(text):
             continue
         if fields.get("Architecture") in ("arm64", "all"):
             packages[fields["Package"]] = fields["Version"]
+            if provided is not None:
+                provided.update(provides(fields))
     return packages
 
 
@@ -145,9 +160,10 @@ def native_base(strict=True, require_tools=True):
     try:
         check_machine(*facts, kernel, Path("/boot", "config-" + kernel).read_text(), os.sysconf("SC_PAGE_SIZE"),
                       Path("/proc/cmdline").read_text())
-        packages = read_packages(Path("/var/lib/dpkg/status").read_text())
+        provided = set()
+        packages = read_packages(Path("/var/lib/dpkg/status").read_text(), provided)
         check_base(packages, kernel)
-        missing = sorted(set(dependencies()) - packages.keys())
+        missing = sorted(set(dependencies()) - packages.keys() - provided)
         if require_tools and missing:
             raise ValueError("Missing userland packages: " + ", ".join(missing))
     except (ValueError, OSError):
@@ -156,6 +172,7 @@ def native_base(strict=True, require_tools=True):
         print("Platform packages changed. Run t3os-m4 check before updating. Keep active work safe.", file=sys.stderr)
     runtime = Path(f"/run/user/{os.getuid()}")
     if (os.environ.get("XDG_RUNTIME_DIR") != str(runtime) or not (runtime / "bus").is_socket()
-            or runtime.lstat().st_uid != os.getuid() or not stat.S_ISDIR(runtime.lstat().st_mode)):
+            or runtime.lstat().st_uid != os.getuid() or runtime.lstat().st_mode & 0o077
+            or not stat.S_ISDIR(runtime.lstat().st_mode)):
         raise ValueError("A systemd user session is required")
     return home / ".local/share" / NATIVE_NAME

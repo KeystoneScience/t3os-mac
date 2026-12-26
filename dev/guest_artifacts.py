@@ -160,7 +160,7 @@ def verified_binaries(name, exe):
     return binaries
 
 
-def stage(name, pin, dest, *, storage=None):
+def stage(name, pin, dest, *, storage=None, validate=None):
     required = (4096 + 256) * MIB + pin["bytes"] + pin["unpacked_limit"]
     if shutil.disk_usage(storage or HOME).free < required:
         raise ValueError(f"Insufficient space for {name} with 4 GiB free")
@@ -177,6 +177,8 @@ def stage(name, pin, dest, *, storage=None):
             with (files / "launch").open("x") as launcher:
                 launcher.write(t3_launcher(dest, pin))
             (files / "launch").chmod(0o700)
+        if validate:
+            validate(files)
         (package / "receipt").write_text(receipt(files, pin))
         package.rename(dest)
 
@@ -213,15 +215,17 @@ def tool_directory(name, pin, entry, root=None):
     return legacy
 
 
-def check_tool(name, pin, install, *, root=None):
+def check_tool(name, pin, install, *, root=None, validate=None):
     entry = Path("files") / ("launch" if name == "t3" else pin["entry"])
     dest = tool_directory(name, pin, entry, root)
     if not dest.is_symlink() and not dest.exists():
         if not install:
             raise ValueError(f"Missing installation for {name} at the selected pin")
-        stage(name, pin, dest, storage=root)
+        stage(name, pin, dest, storage=root, validate=validate)
     elif read_receipt(dest) != receipt(dest / "files", pin):
         raise ValueError(f"{name} differs from its verified installation")
+    elif validate:
+        validate(dest / "files")
     target = dest / entry
     if name == "t3" and (not target.is_file() or not os.access(target, os.X_OK)
                          or target.read_text() != t3_launcher(dest, pin)):

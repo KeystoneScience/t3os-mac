@@ -124,7 +124,7 @@ def close(session):
         deadline = time.monotonic() + 35
         for fd in panes:
             if not select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
-                raise ValueError("Workspace cleanup timed out. Check the guest before stopping it")
+                raise ValueError("Workspace cleanup timed out. Check running jobs before continuing")
 
 
 def import_project(project, stream):

@@ -1,23 +1,43 @@
 #!/usr/bin/python3
 import argparse
 import os
+from pathlib import Path
 import signal
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
 
 CHROME = "/opt/google/chrome/chrome"
+M4 = (Path(__file__).resolve().parents[2] / "M4").is_file()
+
+
+def chrome_available():
+    if not os.access(CHROME, os.X_OK):
+        return False
+    if os.path.isfile("/opt/google/chrome/.t3os-sha256"):
+        return True
+    if not M4 or Path(CHROME).resolve() != Path(CHROME) or os.stat(CHROME).st_uid != 0:
+        return False
+    package = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status} ${Architecture}",
+                              "google-chrome-stable"], timeout=5, capture_output=True)
+    if package.returncode or package.stdout != b"installed arm64":
+        return False
+    files = subprocess.run(["/usr/bin/dpkg-query", "-L", "google-chrome-stable"], timeout=5, capture_output=True)
+    return files.returncode == 0 and CHROME.encode() in files.stdout.splitlines()
 
 
 def engine():
     requested = os.environ.get("T3OS_BROWSER", "auto")
     if requested not in ("auto", "chrome", "webkit"):
         raise ValueError("Expected auto, chrome or webkit for T3OS_BROWSER")
-    if requested == "webkit":
+    if requested == "webkit" or (requested == "auto" and M4):
         return "WebKit"
-    if os.access(CHROME, os.X_OK) and os.path.isfile("/opt/google/chrome/.t3os-sha256"):
+    if chrome_available():
         return "Chrome"
     if requested == "chrome":
+        if M4:
+            raise ValueError("Select WebKit or have the owner verify ARM64 Google Chrome")
         raise ValueError("Run dev/guest chrome to install the guest Chrome package")
     return "WebKit"
 
@@ -142,21 +162,21 @@ def self_test(window, view, loop):
 
 def chrome(args):
     profiles = os.environ.get("T3OS_BROWSER_DIR")
-    if not profiles or not os.path.isdir(profiles) or not os.path.isfile("/opt/google/chrome/.t3os-sha256"):
-        sys.exit("Run dev/guest chrome and start a guest session")
+    if not profiles or not os.path.isdir(profiles) or not chrome_available():
+        sys.exit("Start a T3 OS session with a verified Chrome package")
     profile = "headless"
     flags = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking",
              "--disk-cache-size=33554432"]
     if os.environ.get("DISPLAY"):
         auth = os.environ.get("XAUTHORITY")
         if not auth or os.path.dirname(auth) != os.environ.get("T3OS_SPACES"):
-            sys.exit("Open Chrome on a private T3 OS guest screen")
+            sys.exit("Open Chrome on a private T3 OS screen")
         profile = os.path.basename(auth)
         flags.append("--ozone-platform=x11")
         if not any(arg.startswith(("--headless", "--window-", "--start-", "--kiosk")) for arg in args):
             flags.append("--start-maximized")
     if any(arg.split("=", 1)[0] in ("--user-data-dir", "--no-sandbox", "--remote-debugging-port") for arg in args):
-        sys.exit("Use the disposable guest profile, sandbox and local debugging pipe")
+        sys.exit("Use the disposable profile, sandbox and local debugging pipe")
     os.execv(CHROME, [CHROME, *flags, "--user-data-dir=" + os.path.join(profiles, profile), *args])
 
 

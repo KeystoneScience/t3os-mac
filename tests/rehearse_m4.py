@@ -69,7 +69,11 @@ def rehearse(tmp, base, fresh):
     chrome = Path("/opt/google/chrome/.t3os-sha256").is_file()
     if chrome:
         run(ROOT / "dev/install_chrome.sh", "--verify")
-        (base / "node_modules").symlink_to(tools.ROOT.parent / "node_modules")
+        if not fresh:
+            (base / "node_modules").symlink_to(tools.ROOT.parent / "node_modules")
+    if fresh:
+        require((snapshot / "node_modules").is_symlink(), "Fresh Playwright install missing")
+        run(*runtime.command(base, "run", ["playwright", "--version"]))
     with runtime.lock(base, "run"):
         stack = runtime.command(base, "run", ["python3", "-B", "tests/test_guest_stack.py", "-v"])
         run(*stack, timeout=180, env=dict(os.environ, T3OS_LIVE_TEST="1"))

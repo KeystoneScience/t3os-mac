@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -42,6 +43,8 @@ def main():
     options = parser.parse_args(sys.argv[1:2] if passthrough else None)
     if passthrough:
         options.args = sys.argv[2:]
+        if options.action in ("run", "desktop") and options.args[:1] == ["--"]:
+            options.args = options.args[1:]
     action = options.action
     if action == "plan":
         pins = guest_artifacts.plan("arm64")
@@ -72,6 +75,8 @@ def main():
         print("No staged revisions")
         return
     if action == "prepare":
+        for event in (signal.SIGHUP, signal.SIGTERM, signal.SIGALRM):
+            signal.signal(event, guest_artifacts.interrupted)
         commit = runtime.source_commit()
     with runtime.lock(base, action):
         if action == "prepare":

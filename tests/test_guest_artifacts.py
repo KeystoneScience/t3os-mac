@@ -329,6 +329,16 @@ class ArtifactFixtureTests(unittest.TestCase):
             tools.check_tool("uv", pin, True)
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_target_validator_runs_before_publication(self):
+        self.package("pnpm")
+        def refuse(path):
+            self.assertTrue((path / "extra").is_file())
+            raise ValueError("Wrong page layout")
+
+        with self.assertRaisesRegex(ValueError, "page layout"):
+            tools.check_tool("pnpm", self.pins["pnpm"], True, validate=refuse)
+        self.assertEqual(list(self.root.iterdir()), [])
+
     def test_companions_require_verified_executable_arm64_files_before_linking(self):
         self.install_all(legacy=True)
         directory = self.staging("pending")

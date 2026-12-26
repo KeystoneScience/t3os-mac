@@ -34,7 +34,7 @@ manifest = root / "dev/ubuntu-arm64.yaml"
 base = "/home/tester/.local/share/t3os-guest"
 workspace_cli = f"{base}/current/bin/t3os-workspace"
 packages = {
-    "base": "git python3 jq:arm64 file binutils shellcheck",
+    "base": "git python3 jq:arm64 file binutils shellcheck btrfs-progs e2fsprogs",
     "screens": "tigervnc-standalone-server openbox python3-xlib python3-pil x11-utils xdotool imagemagick",
     "desktop": ("gir1.2-webkit-6.0 gir1.2-gtk-4.0 python3-gi xterm x11-xserver-utils xauth xvfb feh tint2 "
                 "fonts-dejavu-core fonts-dejavu-mono fonts-liberation2 fonts-noto-color-emoji dbus-x11 "

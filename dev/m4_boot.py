@@ -9,6 +9,8 @@ import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
+from m4_platform import KERNEL
+
 try:
     from compression import zstd
 except ImportError:
@@ -84,7 +86,7 @@ def kernel_release(root):
         require(entry and entry.is_dir(follow_symlinks=False) and next(entries, None) is None,
                 "Stage exactly one kernel release under usr/lib/modules")
         release = entry.name
-    match = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?(-[0-9]+-aurora|-aurora[0-9]+)", release)
+    match = KERNEL.fullmatch(release)
     require(match and len(release) <= 64, "Expected an Aurora kernel release")
     with folder(root, "boot") as fd, os.scandir(fd) as entries:
         for entry in entries:

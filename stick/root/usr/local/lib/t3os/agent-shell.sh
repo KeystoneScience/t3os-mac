@@ -12,9 +12,13 @@ esac
 _t3os_dir=/tmp/t3os-spaces
 if [[ -n ${T3OS_GUEST_ROOT:-} ]]; then
   _t3os_dir=${T3OS_SPACES:?missing guest session directory}
-  export NODE_PATH="${NODE_PATH:-${T3OS_GUEST_ROOT%/releases/*}/node_modules}"
+  if [[ -d $T3OS_GUEST_ROOT/node_modules ]]; then
+    export NODE_PATH="$T3OS_GUEST_ROOT/node_modules"
+  else
+    export NODE_PATH="${NODE_PATH:-${T3OS_GUEST_ROOT%/releases/*}/node_modules}"
+  fi
   if [[ :$PATH: != *":$T3OS_GUEST_ROOT/bin:"* ]]; then
-    export PATH="$T3OS_GUEST_ROOT/bin:$T3OS_GUEST_ROOT/runtime-bin:${T3OS_GUEST_ROOT%/releases/*}/node_modules/.bin:$PATH"
+    export PATH="$T3OS_GUEST_ROOT/bin:$T3OS_GUEST_ROOT/runtime-bin:$NODE_PATH/.bin:$PATH"
     if [[ -f /opt/google/chrome/.t3os-sha256 ]]; then
       export PATH="$T3OS_GUEST_ROOT/chrome-bin:$PATH"
     fi

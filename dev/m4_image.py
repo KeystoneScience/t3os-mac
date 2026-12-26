@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import signal
 import subprocess
@@ -40,6 +39,7 @@ def download_image(work, model):
     path = work / "ubuntu.zip"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), release.ReleaseOnly())
     with path.open("xb") as out:
+        checkpoint = 64 * MIB
         for i, part in enumerate(asset["parts"]):
             name = f"{release.ARCHIVE}.part{i:02d}"
             if part["fileName"] != name or part["sourceURL"] != release.RELEASE + name:
@@ -53,8 +53,9 @@ def download_image(work, model):
                         raise ValueError("Image download exceeded its declared size")
                     out.write(block)
                     digest.update(block)
-                    if out.tell() % (64 * MIB) == 0:
+                    if out.tell() >= checkpoint:
                         reserve(work, 5 * GIB)
+                        checkpoint = out.tell() + 64 * MIB
             if remaining or "sha256:" + digest.hexdigest() != part["sha256"]:
                 raise ValueError("Downloaded image part differs from the signed release")
             print(f"Verified part {i + 1} of {len(asset['parts'])}", file=sys.stderr, flush=True)
@@ -66,14 +67,16 @@ def materialize(package, name, directory):
     reserve(directory, size)
     image = directory / name
     zero = bytes(65536)
+    checkpoint = 64 * MIB
     with package.open(name) as source, image.open("xb") as out:
         while data := source.read(len(zero)):
             if data == zero:
                 out.seek(len(zero), os.SEEK_CUR)
             else:
                 out.write(data)
-            if out.tell() % (64 * MIB) == 0:
+            if out.tell() >= checkpoint:
                 reserve(directory, 0)
+                checkpoint = out.tell() + 64 * MIB
         boot.require(out.tell() == size, "Truncated image member")
         out.truncate()
     return image
@@ -134,7 +137,7 @@ def read_boot(image, directory):
     listing = {line.split("/")[5] for line in debugfs("ls -p /").decode().splitlines() if line.count("/") >= 6}
     versions = {name.removeprefix("vmlinuz-") for name in listing if name.startswith("vmlinuz-")}
     kernel, = versions
-    boot.require(re.fullmatch(r"[0-9][0-9a-z.+-]{1,62}-aurora", kernel), "Unexpected boot image kernel name")
+    boot.require(m4_platform.KERNEL.fullmatch(kernel) and len(kernel) <= 64, "Unexpected boot image kernel name")
     with image.open("rb") as stream:
         stream.seek(1024 + 104)
         identifier = str(uuid.UUID(bytes=stream.read(16)))
@@ -156,6 +159,8 @@ def inspect(package, work):
         boot.require(package.getinfo(member).file_size <= 32 * MIB, "Unexpected ESP asset size")
         save(stage, member, package.read(member))
     boot_image = materialize(package, "boot.img", work)
+    subprocess.run(["/usr/sbin/e2fsck", "-fn", boot_image], check=True, timeout=120,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     kernel, boot_id = read_boot(boot_image, stage)
     boot_image.unlink()
     root_image = materialize(package, "root.img", work)
@@ -165,6 +170,10 @@ def inspect(package, work):
         fs = Btrfs(data)
         tree = fs.find_subvolume("root")
         boot.require(tree is not None, "Missing Ubuntu root subvolume")
+        for folder, expected in (("sources.list.d", {"ubuntu.sources", "aurora.sources"}),
+                                 ("preferences.d", {"aurora.pref"})):
+            entries = {name for name, _ in tree.get("etc/apt/" + folder).iterdir()} - {".", ".."}
+            boot.require(entries == expected, f"Review changed APT inputs in {folder}")
         for path in ROOT_FILES:
             copy_root(tree, stage, path)
         for name in ("dtb-abi", "dtb/apple/t8132-j773g.dtb", "modules.dep"):
@@ -209,6 +218,8 @@ def main():
         path = download_image(work, model) if args.download else args.payload
         with release.verified_zip(path, model, row) as package:
             report = inspect(package, work)
+        if args.download:
+            path.unlink()
         if args.simulate:
             reserve(work, GIB)
             deb = work / "t3os-m4.deb"

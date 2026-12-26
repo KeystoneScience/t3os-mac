@@ -45,6 +45,17 @@ class ElfTests(unittest.TestCase):
             self.assertIsNone(m4_elf.check_elf(self.path))
         self.assertEqual([call.args[1:] for call in read.call_args_list], [(64, 0), (224, 128)])
 
+    def test_native_addons_are_checked_with_the_main_executable(self):
+        self.path.write_bytes(elf(segment()))
+        assets = self.path.parent / "assets"
+        assets.mkdir()
+        (assets / "data").write_text("dummy")
+        self.assertEqual(m4_elf.check_tree(self.path.parent), 1)
+        addon = assets / "helper.node"
+        addon.write_bytes(elf(segment(), machine=62))
+        with self.assertRaisesRegex(ValueError, "AArch64"):
+            m4_elf.check_tree(self.path.parent)
+
     def test_dynamic_objects_and_actual_layout_with_small_declared_alignment(self):
         for entry in (0, BASE + 192):
             for align in (0, 1, 4096, 16384, 65536):

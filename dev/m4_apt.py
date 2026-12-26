@@ -1,6 +1,5 @@
 import hashlib
 import os
-from pathlib import Path
 import re
 import subprocess
 
@@ -57,8 +56,9 @@ APT::Update::Error-Mode "any";
     return dict(APT_CONFIG=str(config), HOME=str(base), LC_ALL="C", PATH="/usr/bin:/bin")
 
 
-def package_sizes(output, query):
-    changes = dict(re.findall(r"^Inst (\S+) (?:\[\S+\] )?\((\S+)", output, re.M))
+def package_sizes(output, query, provided=None):
+    changes = {name.partition(":")[0]: version for name, version in
+               re.findall(r"^Inst (\S+) (?:\[\S+\] )?\((\S+)", output, re.M)}
     if "t3os-m4" not in changes:
         raise ValueError("Simulation did not include the candidate")
     del changes["t3os-m4"]
@@ -70,6 +70,8 @@ def package_sizes(output, query):
         fields = dict(line.split(": ", 1) for line in block.splitlines() if line[:1].isalpha() and ": " in line)
         if fields["Architecture"] not in ("all", "arm64") or changes.pop(fields["Package"], None) != fields["Version"]:
             raise ValueError("Unexpected package in the resolved Ubuntu set")
+        if provided is not None:
+            provided.update(m4_platform.provides(fields))
         download += int(fields["Size"])
         installed += int(fields["Installed-Size"]) * 1024
     if changes:
@@ -94,11 +96,16 @@ def simulate(stage, work, package):
     query("apt-get", "-q", "update")
     output = query("apt-get", "-s", "--no-remove", "--no-install-recommends", "install", str(package))
     changes = m4_platform.validate_plan(output)
-    download, installed = package_sizes(output, query)
+    provided = set()
+    packages = m4_platform.read_packages((stage / "var/lib/dpkg/status").read_text(), provided)
+    download, installed = package_sizes(output, query, provided)
+    missing = sorted(set(m4_platform.dependencies()) - packages.keys() - set(changes) - provided)
+    if missing:
+        raise ValueError("Simulation did not resolve required packages: " + ", ".join(missing))
     upgraded = re.findall(r"^Inst (\S+) \[", output, re.M)
     source = query("apt-cache", "--no-all-versions", "show", "linux-image-aurora")
-    kernel = re.search(r"^Depends: linux-image-([0-9][a-zA-Z0-9.-]*-aurora) ", source, re.M)
-    if not kernel:
+    kernel = re.search(r"^Depends: linux-image-([^,\s]+)", source, re.M)
+    if not kernel or not m4_platform.KERNEL.fullmatch(kernel[1]):
         raise ValueError("Missing Aurora kernel candidate")
     return {"new_packages_including_kit": len(changes) - len(upgraded), "upgrades": upgraded,
             "dependency_download_bytes": download, "unpacked_dependency_bytes": installed,
