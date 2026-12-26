@@ -143,6 +143,62 @@ class HostTests(unittest.TestCase):
             self.preflight(host.NEW_GUEST_BYTES - 1)
         self.assertFalse(self.state.exists())
 
+    def test_health_rejects_partial_state_and_extra_arguments(self):
+        driver = load_driver(self.root)
+        with patch.object(driver, "host_free", return_value=host.NEW_GUEST_BYTES), \
+                patch.object(driver, "lima") as lima, redirect_stdout(io.StringIO()) as out:
+            self.vm.mkdir(parents=True)
+            with self.assertRaises(SystemExit):
+                driver.health()
+            self.assertIn("Guest: incomplete", out.getvalue())
+            self.vm.rmdir()
+            override = self.vm.parent / "_config/override.yaml"
+            override.parent.mkdir()
+            override.touch()
+            with self.assertRaises(SystemExit):
+                driver.health()
+            self.assertIn("Guest: unverified", out.getvalue())
+            self.assertNotIn("Guest: absent", out.getvalue())
+            with patch.object(sys, "argv", ["guest", "health", "extra"]), patch.object(sys, "stderr", io.StringIO()), \
+                    self.assertRaises(SystemExit) as error:
+                driver.main()
+            self.assertEqual(error.exception.code, 2)
+            lima.assert_not_called()
+
+    def test_probe_failure_never_records_a_pass(self):
+        driver = self.existing_guest()
+        with patch.object(driver, "project_step"), patch.object(driver, "probe", side_effect=subprocess.TimeoutExpired("probe", 1)):
+            for action in ("setup", "verify", "m4-test", "stack-test"):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    driver.run_project(action)
+                self.assertEqual(host.public_result(driver.receipts[action], COMMIT), "failed")
+
+    def test_creation_uses_private_permissions_under_a_shared_umask(self):
+        driver = load_driver(self.root)
+        old = os.umask(0o002)
+        self.addCleanup(os.umask, old)
+        self.output.side_effect = lambda args, **kw: b"1" if args[0] == "/usr/sbin/sysctl" else COMMIT
+        archive = self.archive()
+        self.state.mkdir(mode=0o700)
+        host.extract(archive, self.state / "tools")
+        for directory in (self.state / "tools").rglob("*"):
+            self.assertEqual(directory.stat().st_mode & 0o077, 0)
+
+        def lima(action, *args, **kwargs):
+            if action == "create":
+                self.vm.mkdir(parents=True)
+                (self.vm / "disk").write_bytes(b"fixture")
+                (self.vm / "lima.yaml").write_bytes(self.manifest.read_bytes())
+            if action == "list":
+                return Mock(stdout="Stopped")
+
+        with patch.object(sys, "argv", ["guest", "create"]), patch.object(driver, "lima", side_effect=lima), \
+                patch.object(driver, "host_free", return_value=host.NEW_GUEST_BYTES), redirect_stdout(io.StringIO()):
+            driver.main()
+        self.assertEqual(self.preflight(), "existing")
+        for path in (self.vm.parent, self.vm, self.vm / "disk", self.vm / "lima.yaml"):
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+
     def test_refuse_wrong_machine_or_untrusted_manifest_before_writes(self):
         for change in (patch.object(host.platform, "machine", return_value="x86_64"),
                        patch.object(host.platform, "system", return_value="Linux"),

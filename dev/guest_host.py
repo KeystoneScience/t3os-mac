@@ -132,8 +132,11 @@ def extract(archive, destination):
                 raise ValueError("Incomplete Lima archive") from None
             if not member.isreg() or not 0 < member.size <= 64 * 2**20:
                 raise ValueError("Invalid Lima release member")
-            target = destination / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
+            target = destination
+            for part in Path(relative).parts[:-1]:
+                target = target / part
+                target.mkdir(mode=0o700, exist_ok=True)
+            target = target / Path(relative).name
             with package.extractfile(member) as src, target.open("xb") as out:
                 shutil.copyfileobj(src, out, 2**20)
             target.chmod(0o700 if relative == "bin/limactl" else 0o600)

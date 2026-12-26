@@ -12,12 +12,12 @@ if (( $# )); then
   [[ $# == 1 && $1 =~ ^[0-9a-f]{40}$ ]] || exit 2
   git cat-file -e "$1^{commit}"
   tree=("$1")
-  paths=(ls-tree -z --name-only "$1")
+  paths=(ls-tree -rz --name-only "$1")
 else
-  paths=(ls-files -z -- .local ':(top,glob)*-HANDOFF.md')
+  paths=(ls-files -z)
 fi
 git "${paths[@]}" | while IFS= read -r -d '' path; do
-  if [[ $path == .local || $path == .local/* || $path == *-HANDOFF.md ]]; then
+  if [[ /$path/ == */.local/* || $path == *-HANDOFF.md ]]; then
     echo 'private-check: local project state must stay out of Git' >&2
     exit 1
   fi

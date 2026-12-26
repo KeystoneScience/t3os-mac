@@ -72,7 +72,7 @@ def validate_control():
 
 
 def status():
-    if not vm.exists():
+    if not vm.exists() and not vm.is_symlink():
         return "absent"
     if not (vm / "lima.yaml").is_file() or not tool.is_file():
         return "incomplete"
@@ -116,7 +116,18 @@ def health():
         except (OSError, ValueError):
             print(f"Last {name}: unavailable")
     current = status()
+    if current == "absent" and any(p.exists() or p.is_symlink() for p in (home, state / "tools")):
+        try:
+            guest_host.preflight(root, state, manifest, host_free(True))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            current = "unverified"
+    if current == "Stopped":
+        creation = guest_host.result(receipts["create"])
+        if (creation and creation[2] != "passed") or not (vm / "disk").is_file() or not (vm / "disk").stat().st_size:
+            current = "incomplete"
     print("Guest:", current, flush=True)
+    if current in ("incomplete", "unverified"):
+        sys.exit("Review dev/guest check and dev/guest report before recovery.")
     if current == "Running":
         try:
             validate_instance()
@@ -333,6 +344,7 @@ def run_project(action, revision="HEAD"):
     result = "failed"
     try:
         response = project_step(action, commit)
+        probe(quiet=True)
         result = "passed"
         return response
     finally:
@@ -590,17 +602,19 @@ def main():
     parser.add_argument("action", choices=actions, metavar="action")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.action in ("report", "check", "bootstrap"):
+    if args.action in ("bootstrap", "create"):
+        os.umask(0o077)
+    if args.action in ("report", "check", "bootstrap", "health"):
         if args.command:
-            parser.error("unexpected setup arguments")
+            parser.error("unexpected command arguments")
+        if args.action == "health":
+            return health()
         if args.action == "report":
             return report()
         if args.action == "bootstrap":
             return bootstrap()
         check_setup()
         return
-    if args.action == "health":
-        return health()
     recover = args.action in ("stop", "sync") and args.command == ["--recover"]
     if recover:
         args.command.clear()
@@ -706,7 +720,8 @@ def main():
                     prepare("screens" if args.action == "prepare-sessions" else "base")
                 else:
                     run_project(args.action, *args.command)
-                probe()
+                if args.action not in receipts:
+                    probe()
         finally:
             if pause:
                 lima("stop", "t3os", timeout=180)
