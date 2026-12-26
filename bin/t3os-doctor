@@ -1242,19 +1242,33 @@ def guest_desktop_config(box: Box, root: Path, provider: str) -> Result:
         return FAIL, f"expected {variable} to use the private provider directory"
     if root.resolve(strict=True) != root or not current.is_symlink() or base / current.readlink() != root:
         return FAIL, "desktop MCP needs the current link to point to this release"
+    hook = str(current / "lib/t3os/agent-shell.sh")
     try:
         if codex:
             import tomllib
             config = tomllib.loads(guest_settings(home, "config.toml"))
             server = config.get("mcp_servers", {}).get("desktop")
+            environment = config.get("shell_environment_policy", {}).get("set", {})
+            if config.get("features", {}).get("shell_snapshot") is not False:
+                return FAIL, "expected Codex shell snapshots to be off for per-session displays"
         else:
             config = json.loads(guest_settings(home, ".claude.json"))
+            settings = json.loads(guest_settings(home, "settings.json"))
+            environment = settings.get("env", {})
+            groups = settings.get("hooks", {}).get("SessionStart", [])
+            if settings.get("disableAllHooks", False) is not False or not any(
+                    entry.get("type") == "command" and f"'. {hook}'" in entry.get("command", "")
+                    and '"$CLAUDE_ENV_FILE"' in entry["command"]
+                    for group in groups for entry in group.get("hooks", [])):
+                return FAIL, "expected the Claude SessionStart hook for this release"
             disabled = config.get("disabledMcpServers", [])
             if not isinstance(disabled, list) or not all(isinstance(name, str) for name in disabled):
                 return FAIL, "invalid list of disabled MCP servers"
             if "desktop" in disabled:
                 return FAIL, "desktop MCP is disabled"
             server = config.get("mcpServers", {}).get("desktop")
+        if environment.get("T3OS_AGENT") != provider or environment.get("BASH_ENV") != hook:
+            return FAIL, "expected the provider's shell environment for this release"
     except ImportError:
         return FAIL, "checking Codex settings requires Python 3.11 or newer"
     except FileNotFoundError:
@@ -1282,7 +1296,7 @@ def guest_desktop_config(box: Box, root: Path, provider: str) -> Result:
         if (GUEST_SCREEN_TOOLS.intersection(server.get("disabled_tools", []))
                 or not GUEST_SCREEN_TOOLS.issubset(server.get("enabled_tools", GUEST_SCREEN_TOOLS))):
             return FAIL, "required desktop MCP tools are disabled"
-    return OK, "desktop MCP configured for this release"
+    return OK, "desktop MCP and shell configured for this release"
 
 
 def guest_probe(root: Path) -> dict:

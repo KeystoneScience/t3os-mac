@@ -110,11 +110,18 @@ class GuestTests(unittest.TestCase):
             os.environ[variable] = str(config.parent)
             config.parent.mkdir(mode=0o700)
             config.touch(mode=0o600)
-        self.codex.write_text('[mcp_servers.desktop]\ncommand = "/usr/bin/python3"\n'
+        self.shell = str(self.current / "lib/t3os/agent-shell.sh")
+        self.codex.write_text('[features]\nshell_snapshot = false\n[shell_environment_policy.set]\n'
+                              f'T3OS_AGENT = "codex"\nBASH_ENV = {json.dumps(self.shell)}\n'
+                              '[mcp_servers.desktop]\ncommand = "/usr/bin/python3"\n'
                               f'args = ["-B", {json.dumps(self.script)}]\n'
                               'env_vars = ["T3OS_SPACES", "T3OS_GUEST_ROOT", "XDG_RUNTIME_DIR", "T3OS_BROWSER"]\n')
         self.server = {"type": "stdio", "command": "/usr/bin/python3", "args": ["-B", self.script]}
         self.claude.write_text(json.dumps({"mcpServers": {"desktop": self.server}}))
+        self.settings = self.claude.with_name("settings.json")
+        self.settings.touch(mode=0o600)
+        template = Path(__file__).resolve().parents[1] / "stick/root/etc/claude-code/managed-settings.json"
+        self.settings.write_text(template.read_text().replace("/usr/local/lib/t3os/agent-shell.sh", self.shell))
         for tier in [*doctor.TOOL_TIERS.values(), doctor.LINUX_BUILD, ["codex", "claude", "launch", "t3os-browser"]]:
             for name in tier:
                 (self.bin / (name[-1] if isinstance(name, tuple) else name)).touch(mode=0o755)
@@ -219,6 +226,23 @@ class GuestTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.claude.write_text(text)
                 self.assert_desktop_failure("claude")
+
+    def test_shell_settings_fail_independently_of_mcp_registration(self):
+        self.prepare()
+        codex = self.codex.read_text()
+        for original, replacement in (("shell_snapshot = false", "shell_snapshot = true"),
+                                      ("BASH_ENV", "other"), ('"codex"', '"claude"'), (self.shell, "private-value")):
+            self.codex.write_text(codex.replace(original, replacement))
+            self.assert_desktop_failure("codex")
+        self.codex.write_text(codex)
+        claude = self.settings.read_text()
+        for text in (claude.replace("SessionStart", "other"), claude.replace("BASH_ENV", "other"),
+                     claude.replace("CLAUDE_ENV_FILE", "other"), claude.replace(self.shell, "private-value"),
+                     json.dumps({**json.loads(claude), "disableAllHooks": True})):
+            self.settings.write_text(text)
+            self.assert_desktop_failure("claude")
+        self.settings.unlink()
+        self.assert_desktop_failure("claude")
 
     def test_missing_or_redirected_settings_fail_even_when_the_server_works(self):
         self.prepare()
