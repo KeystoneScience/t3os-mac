@@ -10,10 +10,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from contextlib import ExitStack
-from datetime import datetime, timezone
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+import guest_host
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
@@ -25,6 +28,9 @@ lock = state / "heavy.lock"
 lease = state / "sessions.lock"
 last = state / "last-test"
 verified = state / "last-verify"
+receipts = {"smoke": last, "verify": verified}
+for check in ("sessions", "chrome-test", "m4-test", "m4-fresh", "m4-audit", "m4-package"):
+    receipts[check] = state / ("last-" + check)
 tool = state / "tools/bin/limactl"
 env = dict(HOME=str(state), USER=os.environ["USER"], PATH="/usr/bin:/bin:/usr/sbin:/sbin", LIMA_HOME=str(home))
 term = os.environ.get("TERM", "")
@@ -87,9 +93,11 @@ def health():
     if not busy and held(lease):
         print("Guest session active")
     for name, path in (("smoke", last), ("verification", verified)):
-        result = path.read_text().strip() if path.exists() else ""
-        valid = re.fullmatch(r"[0-9T:.+-]+ [0-9a-f]{40} (passed|failed)", result)
-        print(f"Last {name}:", result if valid else "none")
+        try:
+            record = guest_host.result(path)
+            print(f"Last {name}:", " ".join(record) if record else "none")
+        except (OSError, ValueError):
+            print(f"Last {name}: unavailable")
     current = status()
     print("Guest:", current, flush=True)
     if current == "Running":
@@ -153,7 +161,7 @@ def workspace(command):
 
 
 def probe(quiet=False):
-    shell("""
+    return shell("""
         test "$(uname -sm)" = "Linux aarch64"
         test "$(dpkg --print-architecture)" = arm64
         . /etc/os-release
@@ -168,7 +176,7 @@ def probe(quiet=False):
         if [ -f "$HOME/.local/share/t3os-guest/current/COMMIT" ]; then
             sed -nE '1s/^([0-9a-f]{40})$/Installed: \\1/p' "$HOME/.local/share/t3os-guest/current/COMMIT"
         fi
-    """, stdout=subprocess.DEVNULL if quiet else None)
+    """, capture_output=quiet)
 
 
 def watch_limits():
@@ -279,6 +287,21 @@ def run_project(action, revision="HEAD"):
     commit = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"],
                                      text=True).strip()
     print(action, commit, flush=True)
+    if action not in receipts:
+        return project_step(action, commit)
+    path = receipts[action]
+    guest_host.save_result(path, commit, "incomplete")
+    result = "failed"
+    try:
+        response = project_step(action, commit)
+        result = "passed"
+        return response
+    finally:
+        if host_free(quiet=True) > 20_000_000_000:
+            guest_host.save_result(path, commit, result)
+
+
+def project_step(action, commit):
     if action == "m4-package":
         result = with_source(commit, """
             timeout 90 python3 -B dev/build_m4.py "$work/kit.deb" >&2
@@ -288,12 +311,9 @@ def run_project(action, revision="HEAD"):
         if not result.stdout.startswith(b"!<arch>\ndebian-binary"):
             sys.exit("Invalid package returned by the builder")
         target = state / f"t3os-m4-{commit}.deb"
-        if target.is_symlink() or (target.exists() and target.read_bytes() != result.stdout):
-            sys.exit("A different file occupies the package destination")
-        if not target.exists():
-            with target.open("xb") as output:
-                output.write(result.stdout)
+        guest_host.export_package(target, result.stdout)
         print("Package:", target)
+        print("Checksum:", target.name + ".sha256")
         return
     if action in ("m4-test", "m4-fresh"):
         if action == "m4-fresh" and host_free() <= 23_000_000_000 + 5 * 2**30:
@@ -313,23 +333,17 @@ def run_project(action, revision="HEAD"):
             PYTHONPATH="$work/readers" timeout 1800 python3 -B dev/m4_image.py --fetch --download --simulate --update
         """, 1960)
     if action == "verify":
-        result = "failed"
-        try:
-            steps = ["smoke", "verify-tools", "stack-test", "desktop-test"]
-            enabled = shell(f"if [[ -f /opt/google/chrome/.t3os-sha256 || -L {base}/node_modules ]]; then echo chrome; fi",
-                            capture_output=True)
-            if enabled.stdout.strip() == b"chrome":
-                steps.insert(2, "chrome-test")
-                steps.append("webkit-test")
-            for step in steps:
-                if host_free(quiet=True) <= 23_000_000_000:
-                    sys.exit("Host storage limit. Pause tests.")
-                probe(quiet=True)
-                run_project(step, commit)
-            result = "passed"
-        finally:
-            if host_free(quiet=True) > 20_000_000_000:
-                verified.write_text(f"{datetime.now(timezone.utc).isoformat()} {commit} {result}\n")
+        steps = ["smoke", "verify-tools", "stack-test", "desktop-test"]
+        enabled = shell(f"if [[ -f /opt/google/chrome/.t3os-sha256 || -L {base}/node_modules ]]; then echo chrome; fi",
+                        capture_output=True)
+        if enabled.stdout.strip() == b"chrome":
+            steps.insert(2, "chrome-test")
+            steps.append("webkit-test")
+        for step in steps:
+            if host_free(quiet=True) <= 23_000_000_000:
+                sys.exit("Host storage limit. Pause tests.")
+            probe(quiet=True)
+            run_project(step, commit)
         return
     if action == "chrome":
         shell("command -v xdg-open >/dev/null || { echo 'Run dev/guest setup first' >&2; exit 1; }")
@@ -377,17 +391,39 @@ def run_project(action, revision="HEAD"):
         return with_source(commit, "timeout 270 python3 dev/ubuntu_tools.py install arm64", 300)
     if action == "verify-tools":
         return with_source(commit, "timeout 60 python3 dev/ubuntu_tools.py verify arm64", 90)
-    result = "failed"
+    if action == "smoke":
+        return with_source(commit, "timeout 60 tests/guest-smoke.sh arm64", 90)
+    sys.exit("Unsupported guest step")
+
+
+def report():
+    commit = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], text=True).strip()
+    if not re.fullmatch("[a-f0-9]{40}", commit):
+        sys.exit("Expected a checked-out commit")
+    data = {"schema": 1, "target": "ubuntu-arm64-vm", "commit": commit, "native_boot": "not-tested",
+            "guest": "unavailable", "environment": "not-checked", "installed": "unknown", "tests": {}}
     try:
-        with_source(commit, "timeout 60 tests/guest-smoke.sh arm64", 90)
-        result = "passed"
-    finally:
-        if host_free(quiet=True) > 20_000_000_000:
-            last.write_text(f"{datetime.now(timezone.utc).isoformat()} {commit} {result}\n")
+        mode = guest_host.preflight(root, state, manifest, host_free(True))
+        data["tests"] = {name: guest_host.public_result(path, commit) for name, path in receipts.items()}
+        vm_status = "absent" if mode == "new" else status()
+        if vm_status in ("Running", "Stopped", "absent"):
+            data["guest"] = vm_status.lower()
+        if vm_status == "Running":
+            data["environment"] = "failed"
+            lines = probe(True).stdout.splitlines()
+            data["environment"] = "passed"
+            data["installed"] = "missing"
+            if any(line.startswith(b"Installed: ") for line in lines):
+                data["installed"] = "matches" if b"Installed: " + commit.encode() in lines else "different-commit"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    print(json.dumps(data, indent=2))
 
 
 def claim(stack, path, shared=False):
-    file = stack.enter_context(path.open("a"))
+    guest_host.local_path(path)
+    fd = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    file = stack.enter_context(os.fdopen(fd, "a"))
     try:
         fcntl.flock(file, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -395,9 +431,51 @@ def claim(stack, path, shared=False):
     return file
 
 
+def check_setup():
+    mode = guest_host.preflight(root, state, manifest, host_free())
+    print("Apple Silicon virtualization and project isolation checks passed.")
+    if mode == "new":
+        print("Ready for dev/guest bootstrap. One 22 GiB VM, 4 vCPUs, 6 GiB RAM.")
+        print("Setup downloads pinned Lima, Ubuntu and developer tools. It installs nothing system-wide on macOS.")
+    else:
+        print("Existing VM detected. Setup will leave it in place.")
+    return mode
+
+
+def bootstrap():
+    if check_setup() == "existing":
+        health()
+        print("Resume with dev/guest shell. To update reviewed source, use dev/guest sync.")
+        return
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    source_archive(commit)
+    state.mkdir(mode=0o700, exist_ok=True)
+    with ExitStack() as stack:
+        claim(stack, lease)
+        claim(stack, lock)
+        if guest_host.preflight(root, state, manifest, host_free(True)) != "new":
+            sys.exit("Setup changed. Run dev/guest check.")
+        guest_host.provision(state, manifest, env)
+        if vm.exists() or vm.is_symlink() or host_free() < guest_host.NEW_GUEST_BYTES:
+            sys.exit("Guest state or free space changed. Run dev/guest check.")
+        lima("validate", manifest)
+        lima("create", "--name=t3os", manifest, timeout=600)
+        if guest_host.preflight(root, state, manifest, host_free()) != "existing" or status() != "Stopped":
+            sys.exit("Check the new VM before starting it.")
+        lima("start", "--timeout=180s", "t3os", timeout=210)
+        probe()
+        run_project("setup", commit)
+        run_project("verify", commit)
+    health()
+    print("First setup verified. Open a session with dev/guest shell.")
+
+
 def main():
     actions = {
+        "check": "Check prerequisites and distinguish a fresh checkout from an existing guest",
+        "bootstrap": "Set up and verify a new VM once, or report existing state without changing it",
         "health": "Show disk, lock, installed revision and last smoke result",
+        "report": "Print shareable results for HEAD without starting the VM or uploading anything",
         "start": "Start the existing guest without installing anything",
         "stop": "Gracefully stop an idle guest",
         "create": "Create the single project VM in a fresh checkout",
@@ -437,6 +515,15 @@ def main():
     parser.add_argument("action", choices=actions, metavar="action")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.action in ("report", "check", "bootstrap"):
+        if args.command:
+            parser.error("unexpected setup arguments")
+        if args.action == "report":
+            return report()
+        if args.action == "bootstrap":
+            return bootstrap()
+        check_setup()
+        return
     if args.action == "health":
         return health()
     recover = args.action in ("stop", "sync") and args.command == ["--recover"]
@@ -467,8 +554,10 @@ def main():
     free = host_free(interactive)
     if args.action != "stop" and free <= 23_000_000_000:
         sys.exit("Host storage limit. Pause work.")
-    if args.action == "create" and free < 25_000_000_000 + 22 * 2**30:
-        sys.exit("Insufficient space for a 22 GiB guest with 5 GB overhead.")
+    if args.action == "create":
+        if guest_host.preflight(root, state, manifest, free) != "new":
+            sys.exit("Guest directory already exists. Use start.")
+        guest_host.validate_tools(state / "tools")
     if not state.is_dir():
         sys.exit("Project state missing. See docs/guest-setup.md.")
     with ExitStack() as stack:
@@ -554,5 +643,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (subprocess.SubprocessError, OSError) as error:
+    except ValueError as error:
+        sys.exit(str(error))
+    except (subprocess.SubprocessError, OSError, tarfile.TarError) as error:
         sys.exit(f"Guest command failed ({type(error).__name__}). Check dev/guest health and local state.")

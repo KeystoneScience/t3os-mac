@@ -1,0 +1,242 @@
+from contextlib import ExitStack, redirect_stdout
+import hashlib
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+DEV = Path(__file__).resolve().parents[1] / "dev"
+sys.path.insert(0, str(DEV))
+import guest_host as host
+
+COMMIT = "a" * 40
+
+
+class HostTests(unittest.TestCase):
+    def setUp(self):
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.state = self.root / ".local"
+        self.vm = self.state / "lima/t3os"
+        self.manifest = DEV / "ubuntu-arm64.yaml"
+        self.mocks = self.stack.enter_context(patch.multiple(host.platform, system=lambda: "Darwin", machine=lambda: "arm64"))
+        self.stack.enter_context(patch.object(os, "geteuid", return_value=501))
+        self.output = self.stack.enter_context(patch.object(subprocess, "check_output", return_value=b"1\n"))
+        self.call = self.stack.enter_context(patch.object(subprocess, "run", return_value=Mock(returncode=0)))
+
+    def preflight(self, free=host.NEW_GUEST_BYTES):
+        return host.preflight(self.root, self.state, self.manifest, free)
+
+    def test_read_only_preflight_and_space_reserve(self):
+        self.assertEqual(self.preflight(), "new")
+        with self.assertRaisesRegex(ValueError, "48.7 GB"):
+            self.preflight(host.NEW_GUEST_BYTES - 1)
+        self.assertFalse(self.state.exists())
+
+    def test_refuse_wrong_machine_or_untrusted_manifest_before_writes(self):
+        for change in (patch.object(host.platform, "machine", return_value="x86_64"),
+                       patch.object(host.platform, "system", return_value="Linux"),
+                       patch.object(os, "geteuid", return_value=0),
+                       patch.object(self.output, "return_value", b"0\n"),
+                       patch.object(self.call, "return_value", Mock(returncode=1)),
+                       patch.object(host, "MANIFEST_HASH", "b" * 64)):
+            with change, self.assertRaises(ValueError):
+                self.preflight()
+        self.assertFalse(self.state.exists())
+
+    def test_redirects_overrides_and_partial_guest_block_creation(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        self.state.symlink_to(outside)
+        with self.assertRaises(ValueError):
+            self.preflight()
+        self.state.unlink()
+        self.vm.parent.mkdir(parents=True, mode=0o700)
+        override = self.vm.parent / "_config/override.yaml"
+        override.parent.mkdir(mode=0o700)
+        override.touch()
+        with self.assertRaisesRegex(ValueError, "overrides"):
+            self.preflight()
+        override.unlink()
+        self.vm.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            self.preflight()
+        (self.vm / "lima.yaml").write_bytes(self.manifest.read_bytes())
+        (self.vm / "disk").symlink_to(outside / "bad")
+        with self.assertRaisesRegex(ValueError, "redirected"):
+            self.preflight()
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_other_guest_is_never_reused(self):
+        other = self.vm.parent / "other"
+        other.mkdir(parents=True)
+        (other / "lima.yaml").touch()
+        with self.assertRaisesRegex(ValueError, "second VM"):
+            self.preflight()
+
+    def archive(self, redirect=False):
+        archive = self.root / "test.tgz"
+        expected = {key: hashlib.sha256(key.encode()).hexdigest() for key in host.BINARIES}
+        self.stack.enter_context(patch.object(host, "BINARIES", expected))
+        with tarfile.open(archive, "w:gz") as target:
+            for name in (*expected, "share/doc/lima/LICENSE", "bin/extra", "../untrusted"):
+                entry = tarfile.TarInfo("./" + name)
+                if redirect and name == "bin/limactl":
+                    entry.type = tarfile.SYMTYPE
+                    entry.linkname = "../extra"
+                else:
+                    entry.size = len(name)
+                target.addfile(entry, io.BytesIO(name.encode()))
+        self.stack.enter_context(patch.object(host, "LIMA_HASH", host.digest(archive)))
+        self.stack.enter_context(patch.object(host, "LIMA_SIZE", archive.stat().st_size))
+        return archive
+
+    def test_install_only_checked_files_and_preserve_existing_tools(self):
+        package = self.archive()
+        self.state.mkdir(mode=0o700)
+
+        def run(argv, **kwargs):
+            if argv[0] == "/usr/bin/curl":
+                Path(argv[-2]).write_bytes(package.read_bytes())
+                self.assertIn("--max-filesize", argv)
+                self.assertIn("=https", argv)
+            else:
+                self.assertEqual(argv[-2:], ["validate", self.manifest])
+                self.assertNotEqual(kwargs["env"]["LIMA_HOME"], str(self.vm.parent))
+
+        self.call.side_effect = run
+        host.provision(self.state, self.manifest, {})
+        host.provision(self.state, self.manifest, {})
+        self.assertEqual(self.call.call_count, 2)
+        files = {str(p.relative_to(self.state / "tools")) for p in self.state.rglob("*") if p.is_file()}
+        self.assertEqual(files, set(host.BINARIES) | {"share/doc/lima/LICENSE"})
+        tool = self.state / "tools/bin/limactl"
+        tool.write_bytes(b"other")
+        with self.assertRaisesRegex(ValueError, "Lima differs"):
+            host.provision(self.state, self.manifest, {})
+        self.assertEqual(tool.read_bytes(), b"other")
+
+    def test_corrupt_archive_or_link_cannot_create_a_tool(self):
+        archive = self.archive(redirect=True)
+        with self.assertRaisesRegex(ValueError, "member"):
+            host.extract(archive, self.root / "bad")
+        archive.write_bytes(b"bad")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            host.extract(archive, self.root / "bad2")
+        self.assertFalse((self.root / "bad2").exists())
+
+    def test_results_never_print_unverified_strings_or_stale_passes(self):
+        log = self.root / "result"
+        self.assertEqual(host.public_result(log, COMMIT), "not-recorded")
+        for status in ("passed", "failed", "incomplete"):
+            host.save_result(log, COMMIT, status)
+            self.assertEqual(host.public_result(log, COMMIT), status)
+        self.assertEqual(host.public_result(log, "b" * 40), "different-commit")
+        log.write_text("private-data\n" * 50)
+        self.assertEqual(host.public_result(log, COMMIT), "unavailable")
+        target = self.root / "other"
+        log.unlink()
+        log.symlink_to(target)
+        self.assertEqual(host.public_result(log, COMMIT), "unavailable")
+        with self.assertRaises(ValueError):
+            host.save_result(log, COMMIT, "passed")
+        self.assertFalse(target.exists())
+
+    def test_export_with_checksum_is_repeatable_but_never_replaces_files(self):
+        package = self.root / "demo.deb"
+        digest = self.root / "demo.deb.sha256"
+        digest.write_text("other")
+        with self.assertRaises(ValueError):
+            host.export_package(package, b"data")
+        self.assertFalse(package.exists())
+        digest.unlink()
+        host.export_package(package, b"data")
+        host.export_package(package, b"data")
+        self.assertEqual(digest.read_text(), hashlib.sha256(b"data").hexdigest() + "  demo.deb\n")
+        with self.assertRaises(ValueError):
+            host.export_package(package, b"changed")
+        self.assertEqual(package.read_bytes(), b"data")
+
+
+class GuestDriverTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        loader = SourceFileLoader("guest_driver", str(DEV / "guest"))
+        driver = module_from_spec(spec_from_loader(loader.name, loader))
+        with patch.object(os, "chdir"), patch.object(subprocess, "check_output", return_value=str(root / ".git")), \
+                patch.dict(os.environ, USER="tester"):
+            loader.exec_module(driver)
+        self.driver = driver
+        self.stdout = stack.enter_context(redirect_stdout(io.StringIO()))
+        self.preflight = stack.enter_context(patch.object(host, "preflight"))
+        self.provision = stack.enter_context(patch.object(host, "provision"))
+        self.lima = stack.enter_context(patch.object(driver, "lima"))
+        self.run = stack.enter_context(patch.object(driver, "run_project"))
+        self.health = stack.enter_context(patch.object(driver, "health"))
+        self.status = stack.enter_context(patch.object(driver, "status", return_value="Stopped"))
+        self.probe = stack.enter_context(patch.object(driver, "probe"))
+        stack.enter_context(patch.object(driver, "host_free", return_value=host.NEW_GUEST_BYTES + 1))
+        stack.enter_context(patch.object(driver, "source_archive", return_value=b"source"))
+        stack.enter_context(patch.object(subprocess, "check_output", return_value=COMMIT))
+
+    def test_existing_guest_never_starts_or_reinstalls(self):
+        self.preflight.return_value = "existing"
+        self.driver.bootstrap()
+        self.health.assert_called_once()
+        self.lima.assert_not_called()
+        self.provision.assert_not_called()
+        self.run.assert_not_called()
+        self.assertFalse(self.driver.state.exists())
+
+    def test_fresh_setup_serializes_creation_and_sticks_to_one_commit(self):
+        self.preflight.side_effect = ["new", "new", "existing"]
+        self.driver.bootstrap()
+        self.assertEqual([call.args[0] for call in self.lima.call_args_list], ["validate", "create", "start"])
+        self.assertEqual([call.args for call in self.run.call_args_list], [("setup", COMMIT), ("verify", COMMIT)])
+        self.probe.assert_called_once()
+
+    def test_race_or_validation_failure_cannot_start_another_vm(self):
+        self.preflight.side_effect = ["new", "existing"]
+        with self.assertRaises(SystemExit):
+            self.driver.bootstrap()
+        self.lima.assert_not_called()
+        self.preflight.side_effect = ["new", "new", "new"]
+        with self.assertRaises(SystemExit):
+            self.driver.bootstrap()
+        self.run.assert_not_called()
+        self.assertEqual(self.lima.call_args.args[0], "create")
+
+    def test_report_never_echoes_guest_text_or_machine_details(self):
+        self.preflight.return_value = "existing"
+        self.status.return_value = "Running"
+        self.probe.return_value.stdout = b"private-data\nInstalled: " + COMMIT.encode() + b"\n"
+        self.driver.report()
+        value = self.stdout.getvalue()
+        self.assertNotIn("private-data", value)
+        self.assertNotIn(str(self.driver.state), value)
+        data = json.loads(value)
+        self.assertEqual(data["native_boot"], "not-tested")
+        self.assertEqual(data["installed"], "matches")
+        self.assertEqual(set(data["tests"].values()), {"not-recorded"})
+
+    def test_report_on_stopped_guest_never_starts_it(self):
+        self.preflight.return_value = "existing"
+        self.driver.report()
+        self.assertEqual(json.loads(self.stdout.getvalue())["guest"], "stopped")
+        self.probe.assert_not_called()
+        self.lima.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
