@@ -3,23 +3,32 @@ import argparse
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def screens(runtime=None, sockets=Path("/tmp/.X11-unix")):
-    runtime = runtime or Path("/run/user") / str(os.getuid())
+    uid = os.getuid()
+    runtime = runtime or Path("/run/user") / str(uid)
     for record in runtime.glob("t3os*/auth-[12]"):
         try:
-            if record.resolve() != record or not record.is_file():
+            if record.is_symlink() or not record.is_file() or record.parent.resolve() != record.parent:
                 continue
-            auth = Path(record.read_text().strip())
-            if auth.parent != record.parent or auth.is_symlink() or not auth.is_file():
+            with record.open() as data:
+                entry = os.fstat(data.fileno())
+                if entry.st_uid != uid or record.parent.stat().st_uid != uid:
+                    continue
+                auth = Path(data.read().strip())
+            if auth.parent != record.parent or auth.is_symlink() or not auth.is_file() or auth.stat().st_uid != uid:
                 continue
             number = 100 + int(record.name[-1])
-            if (sockets / f"X{number}").is_socket():
-                yield f"{number}-{record.stat().st_ctime_ns:x}", auth
-        except FileNotFoundError:
+            socket = sockets / f"X{number}"
+            if socket.is_socket() and not socket.is_symlink() and socket.stat().st_uid == uid:
+                yield f"{number}-{entry.st_ctime_ns:x}", auth
+        except (OSError, ValueError):
             continue
 
 
@@ -47,7 +56,7 @@ def main():
     if args.action == "capture" and key in ("101", "102"):
         key = next((k for k in active if k.startswith(key + "-")), "")
     if key not in active:
-        command = "t3os-m4" if (Path(__file__).resolve().parents[1] / "M4").is_file() else "dev/guest"
+        command = "t3os-m4" if (ROOT / "M4").is_file() else "dev/guest"
         parser.error(f"Screen closed or replaced. Run {command} screen list")
     env = dict(os.environ, DISPLAY=":" + key.split("-")[0], XAUTHORITY=str(active[key]), MAGICK_THREAD_LIMIT="2")
     if args.action in ("watch", "capture") and sys.stdout.isatty():
@@ -62,20 +71,28 @@ def main():
                   "-f", "mpegts", "pipe:1"], env)
     if args.action == "capture":
         command = ["/usr/bin/import", "-window", "root", "-strip", "-depth", "8", "png:-"]
-    elif args.action == "key":
+        return subprocess.run(command, timeout=15, env=env).returncode
+    if args.action == "key":
         if not re.fullmatch(r"[A-Za-z0-9_+]{1,64}", args.keys):
             parser.error("Expected one key or chord")
-        command = ["/usr/bin/xdotool", "key", "--", args.keys]
+        command = ["key", "--", args.keys]
     elif args.action == "click":
         if not (0 <= args.x < 1440 and 0 <= args.y < 900):
             parser.error("Point outside the screen")
-        command = ["/usr/bin/xdotool", "mousemove", str(args.x), str(args.y), "click", "1"]
+        command = ["mousemove", str(args.x), str(args.y), "click", "1"]
     else:
         text = sys.stdin.read(513)
         if not 0 < len(text) <= 512 or not text.isprintable():
             parser.error("Pipe up to 512 printable characters without a newline")
-        command = ["/usr/bin/xdotool", "type", "--delay", "12", "--", text]
-    return subprocess.run(command, timeout=15, env=env).returncode
+        command = ["type", text]
+    try:
+        desktop = runpy.run_path(str(ROOT / "lib/t3os/desktop_mcp.py"))
+        desktop["send_input"](*command, env=env)
+    except subprocess.TimeoutExpired:
+        parser.error("Screen input timed out.")
+    except (OSError, RuntimeError) as error:
+        parser.error(str(error))
+    return 0
 
 
 if __name__ == "__main__":

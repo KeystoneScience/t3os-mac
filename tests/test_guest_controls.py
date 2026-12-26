@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr
+import fcntl
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import io
@@ -28,11 +29,13 @@ controller = load("guest")
 class ScreenTests(unittest.TestCase):
     def setUp(self):
         self.key = "101-1ab"
-        self.auth = Path("/tmp/example")
+        self.auth = Path(self.enterContext(tempfile.TemporaryDirectory())) / "cookie"
+        self.auth.touch()
+        self.enterContext(patch.object(screen, "ROOT", Path(__file__).resolve().parents[1] / "stick/root/usr/local"))
         self.enterContext(patch.object(screen, "screens", return_value=[(self.key, self.auth)]))
-        self.enterContext(redirect_stderr(io.StringIO()))
+        self.errors = self.enterContext(redirect_stderr(io.StringIO()))
         self.run = self.enterContext(patch.object(subprocess, "run"))
-        self.run.return_value.returncode = 0
+        self.run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
 
     def command(self, *args, text=""):
         with patch.object(sys, "argv", ["screen", *args]), patch.object(sys, "stdin", io.StringIO(text)):
@@ -49,10 +52,50 @@ class ScreenTests(unittest.TestCase):
                 self.command("text", self.key, text=text)
         self.run.assert_not_called()
         self.assertEqual(self.command("click", self.key, "1439", "899"), 0)
-        self.assertEqual(self.run.call_args.args[0][1:], ["mousemove", "1439", "899", "click", "1"])
-        self.command("text", self.key, text="café")
-        self.assertEqual(self.run.call_args.args[0][-2:], ["--", "café"])
-        self.assertEqual(self.run.call_args.kwargs["env"]["XAUTHORITY"], str(self.auth))
+        self.assertEqual(self.run.call_args.args[0], ("/usr/bin/xdotool", "mousemove", "1439", "899", "click", "1"))
+
+    def test_printable_text_borrows_keys_only_on_the_selected_screen(self):
+        self.run.return_value.stdout = b"keycode 8 =\nkeycode 38 = a A\n"
+        with patch("time.sleep"), patch.dict(os.environ, {"DISPLAY": ":99", "T3OS_DISPLAY": ":99"}):
+            self.assertEqual(self.command("text", self.key, text="café"), 0)
+        self.assertEqual([call.args[0] for call in self.run.call_args_list], [
+            ("/usr/bin/xmodmap", "-pke"), ("/usr/bin/xmodmap", "-e", "keycode 8 = U00E9"),
+            ("/usr/bin/xdotool", "type", "--delay", "12", "--", "café"),
+            ("/usr/bin/xmodmap", "-e", "keycode 8 = ")])
+        for call in self.run.call_args_list:
+            self.assertEqual(call.kwargs["env"]["DISPLAY"], ":101")
+            self.assertEqual(call.kwargs["env"]["XAUTHORITY"], str(self.auth))
+            self.assertLessEqual(call.kwargs["timeout"], 15)
+
+    def test_input_fails_cleanly_when_the_screen_is_busy_or_the_key_is_unknown(self):
+        with self.auth.open("rb") as cookie, self.assertRaises(SystemExit):
+            fcntl.flock(cookie, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.command("click", self.key, "0", "0")
+        self.assertIn("input is busy", self.errors.getvalue())
+        self.run.assert_not_called()
+        self.run.return_value.stderr = b"(symbol) No such key name 'cmd'. Ignoring it.\n" * 2
+        with self.assertRaises(SystemExit):
+            self.command("key", self.key, "cmd+a")
+        self.assertEqual(self.errors.getvalue().count("No such key name 'cmd'"), 1)
+        self.assertIn("Other keys may have been pressed", self.errors.getvalue())
+        self.run.return_value.stderr = b""
+        self.assertEqual(self.command("key", self.key, "Escape"), 0)
+
+    def test_text_timeout_still_restores_the_keyboard(self):
+        now = 0
+
+        def slow_map(args, **kwargs):
+            nonlocal now
+            if args[-1] == "keycode 8 = U00E9":
+                now += 16
+            return subprocess.CompletedProcess(args, 0, b"keycode 8 =\n", b"")
+
+        self.run.side_effect = slow_map
+        with patch("time.monotonic", lambda: now), patch("time.sleep"), self.assertRaises(SystemExit):
+            self.command("text", self.key, text="é")
+        self.assertIn("input timed out", self.errors.getvalue())
+        self.assertEqual(self.run.call_args.args[0], ("/usr/bin/xmodmap", "-e", "keycode 8 = "))
+        self.assertEqual(self.run.call_count, 3)
 
     def test_stream_has_full_desktop_dimensions(self):
         with patch.object(sys.stdout, "isatty", return_value=False), patch.object(os, "execve", side_effect=SystemExit) as exe:
@@ -81,6 +124,8 @@ class AuthorityTests(unittest.TestCase):
         (key, auth), = screen.screens(parent, parent)
         self.assertEqual(auth, cookie)
         self.assertTrue(key.startswith("101-"))
+        with patch.object(os, "getuid", return_value=os.getuid() + 1):
+            self.assertFalse(list(screen.screens(parent, parent)))
         record.rename(display / "old")
         record.symlink_to(display / "old")
         self.assertFalse(list(screen.screens(parent, parent)))
