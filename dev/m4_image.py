@@ -1,0 +1,179 @@
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+
+import guest_artifacts
+import m4_boot as boot
+import m4_platform
+import m4_release as release
+
+MIB = 1024**2
+GIB = 1024**3
+EFI_CONFIG = "esp/EFI/BOOT/grub.cfg"
+ROOT_FILES = ("usr/lib/os-release", "usr/lib/aurora-boot/aura.bin", "usr/lib/aurora-boot/u-boot-nodtb.bin",
+              "var/lib/dpkg/status", "etc/apt/sources.list.d/ubuntu.sources", "etc/apt/sources.list.d/aurora.sources",
+              "etc/apt/preferences.d/aurora.pref", "usr/share/keyrings/aurora-archive-keyring.gpg",
+              "usr/share/keyrings/ubuntu-archive-keyring.gpg")
+
+
+def reserve(directory, amount):
+    if shutil.disk_usage(directory).free < 4 * GIB + 256 * MIB + amount:
+        raise ValueError("Image audit would leave less than 4 GiB free")
+
+
+def materialize(package, name, directory):
+    size = package.getinfo(name).file_size
+    reserve(directory, size)
+    image = directory / name
+    zero = bytes(65536)
+    with package.open(name) as source, image.open("xb") as out:
+        while data := source.read(len(zero)):
+            if data == zero:
+                out.seek(len(zero), os.SEEK_CUR)
+            else:
+                out.write(data)
+            if out.tell() % (64 * MIB) == 0:
+                reserve(directory, 0)
+        boot.require(out.tell() == size, "Truncated image member")
+        out.truncate()
+    return image
+
+
+def save(directory, name, data):
+    boot.require(data and ".." not in Path(name).parts and not name.startswith("/"), "Invalid staging input")
+    path = directory / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as file:
+        file.write(data)
+
+
+def copy_root(tree, directory, name):
+    node = tree.get(name)
+    boot.require(node.is_file() and not node.is_symlink() and 0 < node.size <= 32 * MIB,
+                 "Expected a regular file in the Aurora root image")
+    reserve(directory, node.size)
+    with node.open() as stream:
+        data = stream.read(node.size)
+    boot.require(len(data) == node.size, "Truncated root file")
+    save(directory, name, data)
+
+
+def check_grub(forward, menu, release_id, boot_id, root_id):
+    marker = f"set aurora_marker=/grub/aurora-boot-{boot_id}"
+    lines = [line.strip() for line in forward.splitlines()]
+    boot.require(lines.count(marker) == 1 and "configfile ($root)/grub/grub.cfg" in lines,
+                 "EFI loader does not select this boot filesystem")
+    count = 0
+    pending = False
+    for line in menu.splitlines():
+        fields = line.split()
+        if not fields or fields[0].startswith("#"):
+            continue
+        if fields[0] in ("linux", "linuxefi"):
+            flags = fields[2:]
+            boot.require(not pending and fields[1:2] == ["/vmlinuz-" + release_id], "Wrong GRUB kernel")
+            for key, value in (("root=", "UUID=" + root_id), ("rootflags=", "subvol=root"), ("user4k=", "on")):
+                boot.require([flag for flag in flags if flag.startswith(key)] == [key + value],
+                             f"Unexpected GRUB option {key}")
+            pending = True
+        elif fields[0] in ("initrd", "initrdefi"):
+            boot.require(pending and fields[1:] == ["/initrd.img-" + release_id], "Wrong GRUB initrd")
+            count += 1
+            pending = False
+        elif fields[0] in ("menuentry", "}"):
+            boot.require(not pending, "Missing GRUB initrd")
+    boot.require(count and not pending, "No complete GRUB boot entries")
+    return count
+
+
+def read_boot(image, directory):
+    def debugfs(command):
+        return subprocess.run(["/usr/sbin/debugfs", "-R", command, image], check=True,
+                              timeout=30, capture_output=True, cwd=directory).stdout
+
+    listing = {line.split("/")[5] for line in debugfs("ls -p /").decode().splitlines() if line.count("/") >= 6}
+    versions = {name.removeprefix("vmlinuz-") for name in listing if name.startswith("vmlinuz-")}
+    kernel, = versions
+    boot.require(re.fullmatch(r"[0-9][0-9a-z.+-]{1,62}-aurora", kernel), "Unexpected boot image kernel name")
+    with image.open("rb") as stream:
+        stream.seek(1024 + 104)
+        identifier = str(uuid.UUID(bytes=stream.read(16)))
+    marker = "aurora-boot-" + identifier
+    boot.require(any(line.split("/")[5:6] == [marker] for line in debugfs("ls -p /grub").decode().splitlines()),
+                 "Boot filesystem marker mismatch")
+    (directory / "boot/grub").mkdir(parents=True)
+    for name in ("vmlinuz-" + kernel, "config-" + kernel, "initrd.img-" + kernel, "grub/grub.cfg"):
+        debugfs(f"dump /{name} boot/{name}")
+        boot.require((directory / "boot" / name).is_file(), f"Missing boot file {name}")
+    return kernel, identifier
+
+
+def inspect(package, work):
+    from dissect.btrfs import Btrfs
+    stage = work / "stage"
+    for member in (release.STAGE1, release.MACHO, release.STAGE2, release.CONFINED,
+                   "esp/EFI/BOOT/BOOTAA64.EFI", EFI_CONFIG):
+        boot.require(package.getinfo(member).file_size <= 32 * MIB, "Unexpected ESP asset size")
+        save(stage, member, package.read(member))
+    boot_image = materialize(package, "boot.img", work)
+    kernel, boot_id = read_boot(boot_image, stage)
+    boot_image.unlink()
+    root_image = materialize(package, "root.img", work)
+    subprocess.run(["/usr/bin/btrfs", "check", "--readonly", "--check-data-csum", root_image], check=True,
+                   timeout=180, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with root_image.open("rb") as data:
+        fs = Btrfs(data)
+        tree = fs.find_subvolume("root")
+        boot.require(tree is not None, "Missing Ubuntu root subvolume")
+        for path in ROOT_FILES:
+            copy_root(tree, stage, path)
+        for name in ("dtb-abi", "dtb/apple/t8132-j773g.dtb", "modules.dep"):
+            copy_root(tree, stage, f"usr/lib/modules/{kernel}/{name}")
+        _, suffix = boot.kernel_release(stage)
+        options = boot.check_kernel(stage, kernel, suffix)
+        boot.require(options.get("ARM64_USER4K_EXPERIMENTAL") == "y", "Missing user4k support")
+        modules = boot.check_modules(stage, kernel, options)
+        for path in modules:
+            copy_root(tree, stage, "usr/" + path)
+        entries = check_grub((stage / EFI_CONFIG).read_text(), (stage / "boot/grub/grub.cfg").read_text(),
+                             kernel, boot_id, str(fs.uuid))
+    root_image.unlink()
+    boot.check_boot(stage)
+    packages = m4_platform.read_packages((stage / "var/lib/dpkg/status").read_text())
+    m4_platform.check_base(packages, kernel)
+    return {"kernel": kernel, "board": release.BOARD, "build": release.BUILD, "packages": len(packages),
+            "kernel_page_bytes": 16384, "user4k": "requested", "early_modules": len(modules),
+            "grub_entries": entries, "filesystem_checksums": "passed", "boot_files": "passed",
+            "native_boot": "untested"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Check a pinned public Aurora ZIP in the disposable ARM64 VM.")
+    parser.add_argument("--fetch", action="store_true", help="fetch only the catalog and metadata")
+    parser.add_argument("--catalog", type=Path)
+    parser.add_argument("--metadata", type=Path)
+    parser.add_argument("payload", type=Path)
+    args = parser.parse_args()
+    guest_artifacts.guard()
+    subprocess.run(["/usr/bin/systemd-detect-virt", "--vm", "--quiet"], check=True, timeout=5)
+    os.umask(0o077)
+    model, row = release.release_data(args)
+    with release.verified_zip(args.payload, model, row) as package, \
+            tempfile.TemporaryDirectory(prefix=".audit-", dir=Path.home()) as tmp:
+        report = inspect(package, Path(tmp))
+        print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        sys.exit(f"Image audit failed: {exc}" if isinstance(exc, ValueError) else
+                 f"Image audit failed ({type(exc).__name__})")

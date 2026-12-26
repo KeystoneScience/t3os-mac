@@ -1,5 +1,6 @@
 import argparse
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -147,7 +148,8 @@ def check_members(package, row):
             raise ValueError("Image and partition metadata differ")
 
 
-def verify_payload(path, model, row):
+@contextmanager
+def verified_zip(path, model, row):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_size != model["payloadArtifact"]["sizeBytes"]:
         raise ValueError("Expected a regular file of the pinned image size")
@@ -155,13 +157,24 @@ def verify_payload(path, model, row):
         verify_bytes(stream, model)
         with zipfile.ZipFile(stream) as package:
             check_members(package, row)
+            yield package
 
 
-def audit(args):
+def verify_payload(path, model, row):
+    with verified_zip(path, model, row):
+        pass
+
+
+def release_data(args):
     if bool(args.catalog) != bool(args.metadata) or bool(args.fetch) == bool(args.catalog):
         raise ValueError("Use --fetch for metadata only, or supply --catalog and --metadata together")
     model = select(read_small(args.catalog, CATALOG, 512 * 1024))
     row = metadata(model, read_small(args.metadata, RELEASE + METADATA, 128 * 1024))
+    return model, row
+
+
+def audit(args):
+    model, row = release_data(args)
     versions = row["aurora_stage1"]["qualified_machines"]["j773gap"]
     if args.stub and args.stub not in versions:
         raise ValueError("Stage 1 stub version not listed for the base M4 Mac mini")

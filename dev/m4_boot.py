@@ -34,7 +34,7 @@ STAGING = """Stage regular, non-secret copies from one Aurora Ubuntu image. K is
   usr/lib/modules/K/{modules.dep,dtb-abi,dtb/apple/t8132-j773g.dtb}
   usr/lib/modules/K/kernel/... (uncompressed storage and early display modules with dependencies)
   usr/lib/aurora-boot/{aura.bin,u-boot-nodtb.bin}
-  esp/aurora/stage1.macho, esp/EFI/BOOT/BOOTAA64.EFI
+  esp/aurora/{stage1.bin,stage1.macho}, esp/EFI/BOOT/BOOTAA64.EFI
   esp/m1n1/{boot-j773g.bin,boot-ctxr-j773g.bin}
 Use the original vendor files before personalization. Exclude keys and firmware.
 Raw, gzip and XZ images are supported. Zstandard requires Python with compression.zstd.
@@ -267,11 +267,14 @@ def check_stage1(data):
     require(all(addr == base + offset for addr, offset, _, _ in segments.values()), error)
     address, start, span, prot = segments[b"__TEXT_EXEC"]
     require(entry == address + 0x800 and prot & 4 and start >= end and span <= STAGE2_LIMIT, error)
-    check_aura(memoryview(data)[start:start + span], 1)
+    raw = memoryview(data)[start:start + span]
+    check_aura(raw, 1)
+    return raw
 
 
 def check_payload(root, dtb):
-    check_stage1(read(root, "esp/aurora/stage1.macho", 32 * MIB))
+    first = check_stage1(read(root, "esp/aurora/stage1.macho", 32 * MIB))
+    require(first == read(root, "esp/aurora/stage1.bin", STAGE2_LIMIT), "Stage 1 payloads differ")
     efi_image(read(root, "esp/EFI/BOOT/BOOTAA64.EFI", 32 * MIB), "BOOTAA64.EFI")
     aura = read(root, "usr/lib/aurora-boot/aura.bin", STAGE2_LIMIT)
     check_aura(aura, 2)

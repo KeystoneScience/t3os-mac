@@ -159,7 +159,7 @@ def fixture():
         DTB: dtb(), f"{MODULES}/dtb-abi": b"1\n", **modules,
         f"{MODULES}/modules.dep": "".join(f"{path[len(MODULES) + 1:]}:\n" for path in modules).encode(),
         EFI: efi(), AURA: aura, UBOOT: uboot,
-        STAGE1: stage1(aura),
+        STAGE1: stage1(aura), "esp/aurora/stage1.bin": aura.ljust(16384, b"\0"),
         STAGE2: payload, CTXR: payload,
     }
 
@@ -374,6 +374,7 @@ class BootTests(unittest.TestCase):
         self.rejected(INITRD, b"not an archive", "Unsupported")
 
     def test_vendor_payload_matches_both_packages_and_device_tree(self):
+        self.rejected("esp/aurora/stage1.bin", bytes(16384), "Stage 1 payloads differ")
         self.rejected(STAGE1, self.files[STAGE1][:40], "Mach-O")
         self.rejected(STAGE1, self.files[STAGE1].replace(b"AURALOAD", bytes(8)), "Stage 1 load header")
         self.rejected(STAGE1, self.files[STAGE1][:4] + b"\x07" + self.files[STAGE1][5:], "Mach-O")
