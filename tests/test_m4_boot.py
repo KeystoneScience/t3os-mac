@@ -123,8 +123,8 @@ def init_files(modules):
         ("etc/aurora/image-layout", 0o100644, b"format=1\n"),
         ("usr/lib/aurora/aurora-initrd-root", 0o100755, b"fixture"),
         ("usr/lib/systemd/system/aurora-initrd-root.service", 0o100644, b"[Unit]\n"),
-        ("lib/dracut/hooks/pre-udev/10-load-aurora-firmware.sh", 0o100755, b"load"),
-        ("lib/dracut/hooks/cleanup/99-install-aurora-firmware.sh", 0o100755, b"install"),
+        ("var/lib/dracut/hooks/pre-udev/10-load-aurora-firmware.sh", 0o100755, b"load"),
+        ("var/lib/dracut/hooks/cleanup/99-install-aurora-firmware.sh", 0o100755, b"install"),
         *((name, 0o100644, content) for name, content in modules.items()),
     ]
 
@@ -221,6 +221,11 @@ class BootTests(unittest.TestCase):
                      self.files["usr/lib/os-release"] + b"ID=ubuntu\n"):
             self.rejected("usr/lib/os-release", data, "Ubuntu 26.04")
         self.rejected(IMAGE, kernel(release="7.3.0-11-aurora"), "banner")
+        second = f"Linux version {K} (duplicate)".encode()
+        image = self.files[IMAGE] + second
+        (self.root / IMAGE).write_bytes(image)
+        self.assertEqual(boot.check_boot(self.root), K)
+        self.rejected(IMAGE, self.files[IMAGE] + second.replace(b"-10-", b"-11-"), "banner")
         extra = self.root / "boot/initrd.img-7.3.0-11-aurora"
         extra.touch()
         with self.assertRaisesRegex(ValueError, "Mixed"):
@@ -326,6 +331,11 @@ class BootTests(unittest.TestCase):
 
     def test_initramfs_requires_aurora_files_and_matching_driver_contents(self):
         entries = init_files(self.modules())
+        keys = "usr/lib/modules/keys"
+        (self.root / INITRD).write_bytes(newc(entries + [(keys, 0o40755, b"")]))
+        self.assertEqual(boot.check_boot(self.root), K)
+        self.rejected(INITRD, newc(entries + [(keys, 0o100644, b"bad")]), "Wrong kernel")
+        self.rejected(INITRD, newc(entries + [(keys + "/other", 0o100644, b"bad")]), "Wrong kernel")
         for i, (name, _, _) in enumerate(entries):
             with self.subTest(missing=name):
                 self.rejected(INITRD, newc(entries[:i] + entries[i + 1:]), "Missing initramfs")

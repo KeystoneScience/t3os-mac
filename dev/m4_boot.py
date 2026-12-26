@@ -146,7 +146,7 @@ def check_kernel(root, release, suffix):
     require(len(image) <= size == efi_image(image, "kernel"), "Invalid ARM64 Image size")
     banners = re.finditer(rb"Linux version ([0-9][!-~]{0,63}) \(", image)
     banner = next(banners, None)
-    require(banner and banner[1] == release.encode() and next(banners, None) is None,
+    require(banner and banner[1] == release.encode() and all(m[1] == banner[1] for m in banners),
             "Kernel banner does not match the staged release")
     config = read(root, f"boot/config-{release}", MIB)
     start = image.find(b"IKCFG_ST\x1f\x8b\x08")
@@ -396,13 +396,15 @@ def check_initrd(root, release, options, modules):
     required = {
         "init", "etc/aurora/image-layout", "lib/aurora/aurora-initrd-root",
         "lib/systemd/systemd", "lib/systemd/system/aurora-initrd-root.service",
-        "lib/dracut/hooks/pre-udev/10-load-aurora-firmware.sh",
-        "lib/dracut/hooks/cleanup/99-install-aurora-firmware.sh",
+        "var/lib/dracut/hooks/pre-udev/10-load-aurora-firmware.sh",
+        "var/lib/dracut/hooks/cleanup/99-install-aurora-firmware.sh",
         *modules,
     }
     found = set()
     for name, mode, payload in cpio_entries(data, options):
         require(not stat.S_ISLNK(mode) or payload != b"busybox", "Unexpected busybox applet in initramfs")
+        if name == "lib/modules/keys" and stat.S_ISDIR(mode) and not payload:
+            continue
         if name.startswith("lib/modules/"):
             require(name.split("/", 3)[2] == release, "Wrong kernel release in initramfs")
         if name not in required:
@@ -414,7 +416,7 @@ def check_initrd(root, release, options, modules):
                     (b"usr/lib/systemd/systemd", b"lib/systemd/systemd"), "Unexpected initramfs init link")
             continue
         require(stat.S_ISREG(mode), f"Expected a regular file in initramfs at {name}")
-        if name in ("init", "lib/systemd/systemd", "lib/aurora/aurora-initrd-root"):
+        if name in ("init", "lib/systemd/systemd", "lib/aurora/aurora-initrd-root") or name.endswith(".sh"):
             require(mode & 0o111, f"Non-executable initramfs entry {name}")
         if name == "lib/systemd/systemd" or (name == "init" and payload[:2] != b"#!"):
             require(len(payload) >= 64 and payload[:7] == b"\x7fELF\x02\x01\x01"
