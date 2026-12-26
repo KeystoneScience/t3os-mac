@@ -92,7 +92,7 @@ def simulate(stage, work, package):
             or 'Dir::Bin::dpkg "/usr/bin/false";' not in settings):
         raise ValueError("APT isolation failed")
     query("apt-get", "-q", "update")
-    output = query("apt-get", "-s", "--no-remove", "--no-upgrade", "--no-install-recommends", "install", str(package))
+    output = query("apt-get", "-s", "--no-remove", "--no-install-recommends", "install", str(package))
     changes = m4_platform.validate_plan(output)
     download, installed = package_sizes(output, query)
     upgraded = re.findall(r"^Inst (\S+) \[", output, re.M)

@@ -1,3 +1,4 @@
+import hashlib
 import os
 from pathlib import Path
 import platform
@@ -26,9 +27,11 @@ BOARD = b"apple,j773g"
 CHIP = b"apple,t8132"
 NATIVE_NAME = "t3os-m4"
 PROTECTED = re.compile(
-    r"^(?:aurora-|linux-(?:image|modules|headers|firmware|generic|virtual)|grub|update-aura|shim-|"
+    r"^(?:aurora-|aura$|u-?boot|asahi-|linux-(?:image|modules|headers|firmware|generic|virtual|base)|"
+    r"grub|update-aura|shim-|os-prober|alsa-ucm-conf|firmware-|"
     r"dracut|initramfs|flash-kernel|.*mesa|libgbm|libdrm|lvm2|btrfs-progs|cryptsetup|systemd|udev|"
-    r"network-manager|netplan|openssh-server|tailscale|snapd|avahi-daemon|sudo$|ufw$|nftables$)"
+    r"network-manager|netplan|openssh-server|tailscale|snapd|avahi-daemon|sudo$|ufw$|nftables$|"
+    r"parted$|gdisk$|mdadm$|wpasupplicant$|wireless-regdb$|networkd-|linux-signed-)"
 )
 
 
@@ -39,8 +42,8 @@ def dependencies():
 def validate_plan(output):
     changes = []
     for line in output.splitlines():
-        if line.startswith(("Remv ", "Purg ")):
-            raise ValueError("Package plan contains removals")
+        if line.startswith(("Remv ", "Purg ")) or "DOWNGRADED" in line:
+            raise ValueError("Package plan contains removals or downgrades")
         if line.startswith("Inst "):
             name = line.split()[1].partition(":")[0]
             if PROTECTED.search(name):
@@ -49,8 +52,33 @@ def validate_plan(output):
                 raise ValueError(f"Unexpected package architecture for {name}")
             changes.append(name)
     summary = re.search(r"^(\d+) upgraded, (\d+) newly installed, 0 to remove and \d+ not upgraded\.$", output, re.M)
-    if not summary or sum(map(int, summary.groups())) != len(changes):
+    if (not summary or sum(map(int, summary.groups())) != len(changes)
+            or len(set(changes)) != len(changes) or "not fully installed or removed" in output):
         raise ValueError("Could not verify the complete package simulation")
+    return changes
+
+
+def check_deb(path, expected):
+    if (not re.fullmatch("[0-9a-f]{64}", expected) or path.is_symlink() or not path.is_file()
+            or not 0 < path.stat().st_size < 16 * 2**20):
+        raise ValueError("Expected a regular .deb and its SHA-256")
+    with path.open("rb") as data:
+        if hashlib.file_digest(data, "sha256").hexdigest() != expected:
+            raise ValueError("Package checksum mismatch")
+    fields = ubuntu_tools.output("/usr/bin/dpkg-deb", "--field", str(path.resolve()), "Package", "Architecture")
+    if set(fields.splitlines()) != {"Package: t3os-m4", "Architecture: arm64"}:
+        raise ValueError("Expected the ARM64 T3 OS application package")
+
+
+def check_install(path, digest):
+    check_deb(path, digest)
+    command = ["/usr/bin/apt-get", "-s", "--no-remove", "--no-install-recommends",
+               "-o", "Dir::Bin::dpkg=/usr/bin/false", "install", str(path.resolve())]
+    result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=90,
+                            env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+    changes = validate_plan(result.stdout)
+    if NATIVE_NAME not in changes:
+        raise ValueError("The candidate was not selected. Check installed versions.")
     return changes
 
 
@@ -100,7 +128,7 @@ def check_base(packages, kernel):
         raise ValueError("Aurora graphics packages disagree on version")
 
 
-def native_base(strict=True):
+def native_base(strict=True, require_tools=True):
     if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() == 0:
         raise ValueError("Run as an ordinary user on Aurora Ubuntu ARM64")
     home = Path.home()
@@ -120,7 +148,7 @@ def native_base(strict=True):
         packages = read_packages(Path("/var/lib/dpkg/status").read_text())
         check_base(packages, kernel)
         missing = sorted(set(dependencies()) - packages.keys())
-        if missing:
+        if require_tools and missing:
             raise ValueError("Missing userland packages: " + ", ".join(missing))
     except (ValueError, OSError):
         if strict:

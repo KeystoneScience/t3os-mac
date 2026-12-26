@@ -22,6 +22,9 @@ def main():
     verbs = parser.add_subparsers(required=True, dest="action")
     verbs.add_parser("plan", help="show the pinned prerequisites without inspecting this computer")
     verbs.add_parser("check", help="check the running native system without making changes")
+    check = verbs.add_parser("check-package", help="verify an application package and simulate its installation")
+    check.add_argument("file", type=Path)
+    check.add_argument("--sha256", required=True)
     verbs.add_parser("status", help="list staged revisions and the active one")
     prep = verbs.add_parser("prepare", help="stage and activate the installed user tools")
     prep.add_argument("--fetch-tools", action="store_true", help="allow downloading missing pinned ARM64 runtimes")
@@ -55,7 +58,12 @@ def main():
         parser.error("run requires a command")
     recovery = action in ("status", "use", "doctor", "screen") or (
         action == "workspace" and options.args[:1] in (["list"], ["attach"], ["close"]))
-    base = m4_platform.native_base(strict=not recovery)
+    base = m4_platform.native_base(strict=not recovery, require_tools=action != "check-package")
+    if action == "check-package":
+        changes = m4_platform.check_install(options.file, options.sha256)
+        print(f"Package checksum verified. The simulation selected {len(changes)} changes.")
+        print("No removals or protected changes. Nothing installed.")
+        return
     if action == "check":
         print("Native platform prerequisites present. Hardware behavior still requires testing.")
         return

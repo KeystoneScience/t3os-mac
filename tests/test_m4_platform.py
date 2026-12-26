@@ -60,7 +60,8 @@ class PlatformTests(unittest.TestCase):
         summary = "0 upgraded, 1 newly installed, 0 to remove and 1 not upgraded."
         for package in ("linux-image-generic", "linux-modules-extra", "linux-image-aurora", "update-aura",
                         "aurora-audio", "grub-efi-arm64", "mesa-vulkan-drivers", "libegl-mesa0:arm64",
-                        "systemd", "openssh-server", "network-manager", "shim-signed", "lvm2", "snapd"):
+                        "systemd", "openssh-server", "network-manager", "shim-signed", "lvm2", "snapd",
+                        "aura", "uboot-aurora", "u-boot-tools", "parted", "wpasupplicant", "asahi-audio"):
             with self.subTest(package=package), self.assertRaises(ValueError):
                 platform.validate_plan(f"Inst {package} (1 archive [arm64])\n" + summary)
         for bad in ("Remv x [1]", "Inst x (1 archive [amd64])", "Purg x", "unrecognized"):

@@ -42,9 +42,12 @@ def rehearse(tmp, base, fresh):
     app = package(tmp)
     sys.path.insert(0, str(app / "dev"))
     import guest_artifacts as tools
+    import m4_platform as platform
     import m4_runtime as runtime
 
     require(runtime.SOURCE == app, "Expected the packaged runtime")
+    deb = tmp / "candidate.deb"
+    platform.check_deb(deb, hashlib.sha256(deb.read_bytes()).hexdigest())
     tools.guard()
     commit = runtime.source_commit()
     expected = dict(line.split("=", 1) for line in (ROOT / "VERSION").read_text().splitlines())
