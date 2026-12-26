@@ -75,6 +75,32 @@ class TesterReportTests(unittest.TestCase):
             self.assertEqual(result["stage"], "install-plan")
             self.assertEqual(result["status"], "blocked")
 
+    def test_linux_root_is_an_account_error(self):
+        with patch.object(report.platform.platform, "system", return_value="Linux"), \
+                patch.object(report.platform.platform, "machine", return_value="aarch64"), \
+                patch.object(report.os, "geteuid", return_value=0), patch.object(subprocess, "run") as run:
+            self.assertEqual(report.inspect(self.base, True)["stage"], "user-account")
+            run.assert_not_called()
+
+    def test_failed_simulations_report_fixed_reasons_without_apt_output(self):
+        empty = "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded."
+        with patch.object(report.platform, "native_base"), patch.object(report.platform, "check_deb"), \
+                patch.object(subprocess, "run") as run:
+            for output, reason in (("Remv private-name", "removal-or-downgrade"),
+                                   ("Inst linux-image-private-name (1 local [arm64])", "protected-change"),
+                                   ("Inst private-name (1 local [amd64])", "package-architecture"),
+                                   ("Inst ", "incomplete-plan"), (empty, "candidate-not-selected")):
+                with self.subTest(reason=reason):
+                    run.return_value = subprocess.CompletedProcess([], 0, output)
+                    data = report.inspect(self.base, True)
+                    self.assertEqual(data["status"], "blocked")
+                    self.assertEqual(data["reason"], reason)
+                    self.assertNotIn("private-name", json.dumps(data))
+            run.side_effect = subprocess.CalledProcessError(100, ["private-name"], stderr="private-name")
+            data = report.inspect(self.base, True)
+            self.assertEqual(data["reason"], "apt-resolution")
+            self.assertNotIn("private-name", json.dumps(data))
+
 
 if __name__ == "__main__":
     unittest.main()

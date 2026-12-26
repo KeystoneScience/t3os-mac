@@ -36,6 +36,12 @@ PROTECTED = re.compile(
 )
 
 
+class PlanError(ValueError):
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
 def source_version(path):
     fields = dict(line.split("=", 1) for line in path.read_text().splitlines())
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", fields["version"]) or not re.fullmatch("[0-9a-f]{40}", fields["commit"]):
@@ -51,18 +57,20 @@ def validate_plan(output):
     changes = []
     for line in output.splitlines():
         if line.startswith(("Remv ", "Purg ")) or "DOWNGRADED" in line:
-            raise ValueError("Package plan contains removals or downgrades")
+            raise PlanError("removal-or-downgrade", "Package plan contains removals or downgrades")
         if line.startswith("Inst "):
+            if len(line.split()) < 3:
+                raise PlanError("incomplete-plan", "Incomplete package record")
             name = line.split()[1].partition(":")[0]
             if PROTECTED.search(name):
-                raise ValueError(f"Refusing a platform package change: {name}")
+                raise PlanError("protected-change", f"Refusing a platform package change: {name}")
             if not line.endswith(("[arm64])", "[all])")) and not re.search(r"\[(arm64|all)\]\) \[", line):
-                raise ValueError(f"Unexpected package architecture for {name}")
+                raise PlanError("package-architecture", f"Unexpected package architecture for {name}")
             changes.append(name)
     summary = re.search(r"^(\d+) upgraded, (\d+) newly installed, 0 to remove and \d+ not upgraded\.$", output, re.M)
     if (not summary or sum(map(int, summary.groups())) != len(changes)
             or len(set(changes)) != len(changes) or "not fully installed or removed" in output):
-        raise ValueError("Could not verify the complete package simulation")
+        raise PlanError("incomplete-plan", "Could not verify the complete package simulation")
     return changes
 
 
@@ -82,11 +90,14 @@ def check_install(path, digest):
     check_deb(path, digest)
     command = ["/usr/bin/apt-get", "-s", "--no-remove", "--no-install-recommends",
                "-o", "Dir::Bin::dpkg=/usr/bin/false", "install", str(path.resolve())]
-    result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=90,
-                            env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=90,
+                                env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+    except subprocess.CalledProcessError:
+        raise PlanError("apt-resolution", "APT could not resolve the package plan. Check the local indexes.") from None
     changes = validate_plan(result.stdout)
     if NATIVE_NAME not in changes:
-        raise ValueError("The candidate was not selected. Check installed versions.")
+        raise PlanError("candidate-not-selected", "The candidate was not selected. Check installed versions.")
     return changes
 
 
@@ -149,9 +160,11 @@ def native_base(strict=True, require_tools=True, *, progress=None):
             progress["stage"] = name
 
     step("linux-arm64")
-    if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() == 0:
+    if platform.system() != "Linux" or platform.machine() != "aarch64":
         raise ValueError("Run as an ordinary user on Aurora Ubuntu ARM64")
     step("user-account")
+    if os.geteuid() == 0:
+        raise ValueError("Run as an ordinary user on Aurora Ubuntu ARM64")
     home = Path.home()
     info = pwd.getpwuid(os.geteuid())
     if (home != Path(info.pw_dir) or not re.fullmatch(r"/home/[a-zA-Z0-9][a-zA-Z0-9_.-]*", str(home))

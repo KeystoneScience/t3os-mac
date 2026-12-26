@@ -45,8 +45,11 @@ def inspect(folder, kit=False):
             result["install_plan"] = "simulated"
             result["package_changes"] = len(changes)
         result.update(status="passed", stage="prerequisites")
+    except platform.PlanError as error:
+        result["reason"] = error.reason
     except (KeyError, ValueError, OSError, subprocess.SubprocessError):
-        pass
+        if result["stage"] == "install-plan":
+            result["reason"] = "package-check"
     return result
 
 

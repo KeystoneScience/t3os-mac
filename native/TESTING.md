@@ -26,8 +26,18 @@ a service or sends the report anywhere. Leave the package uninstalled.
 
 A zero exit means the prerequisites and simulation passed. A blocked result
 names the stage to review. A VM should stop at `physical-machine`. On macOS
-or a different CPU, expect `linux-arm64`. If `install-plan` is blocked,
-check the local package lists and the proposed changes with the owner.
+or a different CPU, expect `linux-arm64`. If you see `user-account`, use a
+regular local account in its own home directory.
+
+If `install-plan` is blocked, review the reason with the owner.
+
+| Reason | What to check |
+| --- | --- |
+| `apt-resolution` | A fresh system may lack current local package lists. The owner can review the indexes before another check. |
+| `candidate-not-selected` | Check whether the package or a newer version is already installed. |
+| `protected-change`, `removal-or-downgrade` | Stop. The plan would change protected packages, remove software or downgrade it. |
+| `incomplete-plan`, `package-architecture`, `package-check` | Stop. The checker could not confirm a safe ARM64 package plan. |
+
 A pass does not prove that the machine can boot or that all drivers work.
 
 ## Report a result
