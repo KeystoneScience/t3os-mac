@@ -1,8 +1,12 @@
 import hashlib
 import os
+from pathlib import Path
 import re
+import shutil
 import subprocess
+import tarfile
 
+import m4_boot
 import m4_platform
 
 SOURCES = {"ubuntu": "https://ports.ubuntu.com/ubuntu-ports", "aurora": "https://aurorasilicon.org/ubuntu-aurora/testing"}
@@ -79,7 +83,57 @@ def package_sizes(output, query, provided=None):
     return download, installed
 
 
-def simulate(stage, work, package):
+def stage_kernel(stream, root, kernel):
+    limit = 512 * 2**20
+    with tarfile.open(fileobj=stream, mode="r|") as archive:
+        for entry in archive:
+            if not entry.isreg():
+                continue
+            relative = Path(entry.name)
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError("Unexpected kernel package path")
+            if str(relative) not in (f"boot/vmlinuz-{kernel}", f"boot/config-{kernel}") and not (
+                    relative.is_relative_to(f"usr/lib/modules/{kernel}")):
+                continue
+            if not 0 <= entry.size <= limit:
+                raise ValueError("Oversized kernel payload")
+            limit -= entry.size
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.extractfile(entry) as source, target.open("xb") as dest:
+                shutil.copyfileobj(source, dest, 2**20)
+
+
+def inspect_update(base, query, kernel):
+    name = "linux-image-" + kernel
+    data = query("apt-cache", "--no-all-versions", "show", name)
+    fields = dict(line.split(": ", 1) for line in data.splitlines() if line[:1].isalpha() and ": " in line)
+    if (fields["Architecture"] != "arm64" or fields["Package"] != name
+            or not 0 < int(fields["Size"]) < 128 * 2**20 or not re.fullmatch("[0-9a-f]{64}", fields["SHA256"])):
+        raise ValueError("Unexpected Aurora update record")
+    if shutil.disk_usage(base).free < 5 * 2**30:
+        raise ValueError("Need 5 GiB free to inspect the prebuilt kernel")
+    query("apt-get", "download", name + "=" + fields["Version"])
+    deb, = base.glob("*.deb")
+    if deb.is_symlink() or deb.stat().st_size != int(fields["Size"]):
+        raise ValueError("Kernel package size mismatch")
+    with deb.open("rb") as file:
+        if hashlib.file_digest(file, "sha256").hexdigest() != fields["SHA256"]:
+            raise ValueError("Kernel package differs from the index")
+    staged = base / "kernel"
+    staged.mkdir()
+    with subprocess.Popen(["timeout", "90", "/usr/bin/dpkg-deb", "--fsys-tarfile", deb],
+                          stdout=subprocess.PIPE) as process:
+        stage_kernel(process.stdout, staged, kernel)
+        while process.stdout.read(2**20):
+            pass
+        if process.wait() or m4_boot.check_update(staged) != kernel:
+            raise ValueError("Kernel package inspection failed")
+    return {"release": kernel, "sha256": fields["SHA256"], "kernel_files": "passed",
+            "generated_boot_files": "not checked", "installed": False}
+
+
+def simulate(stage, work, package, update=False):
     if os.geteuid() == 0 or not package.is_file() or package.is_symlink():
         raise ValueError("An unprivileged session and a regular package are required")
     base = work / "apt"
@@ -107,6 +161,9 @@ def simulate(stage, work, package):
     kernel = re.search(r"^Depends: linux-image-([^,\s]+)", source, re.M)
     if not kernel or not m4_platform.KERNEL.fullmatch(kernel[1]):
         raise ValueError("Missing Aurora kernel candidate")
-    return {"new_packages_including_kit": len(changes) - len(upgraded), "upgrades": upgraded,
-            "dependency_download_bytes": download, "unpacked_dependency_bytes": installed,
-            "removals": 0, "protected_changes": 0, "feed_kernel": kernel[1]}
+    result = {"new_packages_including_kit": len(changes) - len(upgraded), "upgrades": upgraded,
+              "dependency_download_bytes": download, "unpacked_dependency_bytes": installed,
+              "removals": 0, "protected_changes": 0, "feed_kernel": kernel[1]}
+    if update:
+        result["update"] = inspect_update(base, query, kernel[1])
+    return result

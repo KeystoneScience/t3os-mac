@@ -435,14 +435,14 @@ def check_initrd(root, release, options, modules):
         raise ValueError(f"Missing initramfs entry {min(missing)}")
 
 
-def check_boot(directory: Path) -> str:
+def staged_path(directory):
     require(not directory.is_symlink() and directory.is_dir(), "Expected a staged directory")
     root = directory.resolve()
     require(root != root.parent, "Refusing the filesystem root")
-    os_release = read(root, "usr/lib/os-release", 64 * 1024)
-    for key, value in ((b"ID", b"ubuntu"), (b"VERSION_ID", b"26.04")):
-        values = [line.split(b"=", 1)[1] for line in os_release.splitlines() if line.startswith(key + b"=")]
-        require(values in ([value], [b'"' + value + b'"']), "Expected Ubuntu 26.04")
+    return root
+
+
+def kernel_files(root):
     try:
         release, suffix = kernel_release(root)
     except OSError as error:
@@ -451,6 +451,25 @@ def check_boot(directory: Path) -> str:
     dtb = read(root, f"usr/lib/modules/{release}/dtb/apple/t8132-j773g.dtb", 2 * MIB)
     check_dtb(dtb)
     modules = check_modules(root, release, options)
+    return release, options, dtb, modules
+
+
+def check_update(directory: Path) -> str:
+    root = staged_path(directory)
+    release, options, _, modules = kernel_files(root)
+    require(options.get("ARM64_USER4K_EXPERIMENTAL") == "y", "Missing user4k support")
+    for path, name in modules.items():
+        check_module(read(root, "usr/" + path, 32 * MIB), release, name)
+    return release
+
+
+def check_boot(directory: Path) -> str:
+    root = staged_path(directory)
+    os_release = read(root, "usr/lib/os-release", 64 * 1024)
+    for key, value in ((b"ID", b"ubuntu"), (b"VERSION_ID", b"26.04")):
+        values = [line.split(b"=", 1)[1] for line in os_release.splitlines() if line.startswith(key + b"=")]
+        require(values in ([value], [b'"' + value + b'"']), "Expected Ubuntu 26.04")
+    release, options, dtb, modules = kernel_files(root)
     check_initrd(root, release, options, modules)
     check_payload(root, dtb)
     return release
@@ -460,13 +479,16 @@ def main():
     parser = argparse.ArgumentParser(description="Check staged Aurora Ubuntu 26.04 boot files for the M4 Mac mini.",
                                      formatter_class=argparse.RawDescriptionHelpFormatter, epilog=STAGING)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--kernel-only", action="store_true",
+                        help="check the kernel package before generating an initramfs or Stage 2")
     args = parser.parse_args()
     try:
-        release = check_boot(args.directory)
+        release = check_update(args.directory) if args.kernel_only else check_boot(args.directory)
     except (ValueError, OSError) as error:
         print(f"Boot check failed: {error}", file=sys.stderr)
         return 1
-    print(f"Static checks passed for {release} on j773g. Native boot remains unverified.")
+    scope = "Kernel package" if args.kernel_only else "Static boot file"
+    print(f"{scope} checks passed for {release} on j773g. Native boot remains unverified.")
     return 0
 
 

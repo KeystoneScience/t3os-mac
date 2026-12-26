@@ -48,6 +48,9 @@ class CliTests(unittest.TestCase):
                     guard.assert_called_with(strict=not recovery, require_tools=True)
                     cmd.assert_called_with(self.base, action, args)
                     execute.assert_called_with("test", ["test"])
+            with patch.object(sys, "argv", ["m4", "run", "--", "printf", "x"]):
+                self.cli()
+                cmd.assert_called_with(self.base, "run", ["printf", "x"])
 
     def test_package_preflight_checks_checksum_and_arch_before_simulation(self):
         deb = self.base / "kit.deb"

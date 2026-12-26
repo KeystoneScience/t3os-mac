@@ -1,6 +1,8 @@
 import hashlib
+import io
 from pathlib import Path
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +12,32 @@ import m4_apt as apt
 
 
 class PackageSimulationTests(unittest.TestCase):
+    def test_kernel_staging_never_runs_scripts_or_follows_archived_links(self):
+        def package(*names):
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode="w") as archive:
+                for name in names:
+                    entry = tarfile.TarInfo(name)
+                    if name.endswith(".link"):
+                        entry.type = tarfile.SYMTYPE
+                        entry.linkname = "elsewhere"
+                    else:
+                        entry.size = 2
+                    archive.addfile(entry, io.BytesIO(b"ok"))
+            stream.seek(0)
+            return stream
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apt.stage_kernel(package("./boot/config-test", "usr/lib/modules/test/driver.ko",
+                                     "usr/lib/modules/test/driver.link", "etc/postinst", "boot/vmlinuz-other"),
+                             root, "test")
+            files = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() or p.is_symlink()}
+            self.assertEqual(files, {"boot/config-test", "usr/lib/modules/test/driver.ko"})
+            for bad in ("/other", "usr/lib/modules/test/../../outside"):
+                with self.assertRaises(ValueError):
+                    apt.stage_kernel(package(bad), root, "test")
+
     def test_install_sums_dependency_metadata_without_the_local_package(self):
         output = ("Inst jq (1.8.1 Ubuntu:26.04 [arm64])\nInst fonts [1] (2 Ubuntu:26.04 [all])\n"
                   "Inst t3os-m4 (1 local-deb [arm64])\n")

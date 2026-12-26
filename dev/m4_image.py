@@ -203,10 +203,13 @@ def main():
     parser.add_argument("--metadata", type=Path)
     parser.add_argument("--download", action="store_true", help="download the reviewed ZIP in the VM for this audit")
     parser.add_argument("--simulate", action="store_true", help="query signed package indexes and simulate the T3 install")
+    parser.add_argument("--update", action="store_true", help="also inspect the feed's prebuilt kernel without installing")
     parser.add_argument("payload", type=Path, nargs="?")
     args = parser.parse_args()
     if args.download == bool(args.payload):
         parser.error("Specify the ZIP file or --download")
+    if args.update and not args.simulate:
+        parser.error("--update requires --simulate")
     guest_artifacts.guard()
     subprocess.run(["/usr/bin/systemd-detect-virt", "--vm", "--quiet"], check=True, timeout=5)
     signal.signal(signal.SIGTERM, guest_artifacts.interrupted)
@@ -224,7 +227,7 @@ def main():
             reserve(work, GIB)
             deb = work / "t3os-m4.deb"
             build_m4.build(deb)
-            report["simulation"] = m4_apt.simulate(work / "stage", work, deb)
+            report["simulation"] = m4_apt.simulate(work / "stage", work, deb, args.update)
         print(json.dumps(report, indent=2))
 
 

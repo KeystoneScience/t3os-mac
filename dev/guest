@@ -310,7 +310,7 @@ def run_project(action, revision="HEAD"):
             timeout 120 python3 -m pip --isolated --disable-pip-version-check install --quiet --no-deps \
                 --require-hashes --only-binary :all: --platform any --no-compile --no-cache-dir \
                 --target "$work/readers" -r dev/m4-image-requirements.txt
-            PYTHONPATH="$work/readers" timeout 1800 python3 -B dev/m4_image.py --fetch --download --simulate
+            PYTHONPATH="$work/readers" timeout 1800 python3 -B dev/m4_image.py --fetch --download --simulate --update
         """, 1960)
     if action == "verify":
         result = "failed"
@@ -419,7 +419,7 @@ def main():
         "m4-test": "Rehearse the M4 user tools in temporary guest directories",
         "m4-tour": "Record a WebKit desktop demo from the packaged M4 candidate inside the VM",
         "m4-fresh": "Rehearse with a fresh download of the pinned runtimes in the VM",
-        "m4-audit": "Download and audit the 2.88 GB public image, then simulate the package install",
+        "m4-audit": "Audit the 2.88 GB image and prebuilt kernel and simulate package installation",
         "smoke": "Run portable checks on committed HEAD",
         "stack-test": "Test the installed runtimes, doctor, Codex and local T3 server",
         "desktop-test": "Drive two installed browsers and check isolation and teardown",

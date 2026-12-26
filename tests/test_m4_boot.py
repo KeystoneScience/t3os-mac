@@ -34,6 +34,7 @@ OPTIONS = b"""CONFIG_LOCALVERSION="-10-aurora"
 CONFIG_ARM64=y
 CONFIG_ARCH_APPLE=y
 CONFIG_ARM64_16K_PAGES=y
+CONFIG_ARM64_USER4K_EXPERIMENTAL=y
 # CONFIG_ARM64_4K_PAGES is not set
 CONFIG_ARM64_CTXR_EXECMEM=y
 CONFIG_APPLE_AIC=y
@@ -239,6 +240,16 @@ class BootTests(unittest.TestCase):
         (self.root / MODULES).rename(foreign)
         with self.assertRaisesRegex(ValueError, "Aurora kernel"):
             boot.check_boot(self.root)
+
+    def test_staged_kernel_update_checks_modules_without_claiming_boot(self):
+        (self.root / INITRD).unlink()
+        (self.root / STAGE1).unlink()
+        self.assertEqual(boot.check_update(self.root), K)
+        with self.assertRaises(ValueError):
+            boot.check_boot(self.root)
+        (self.root / NVME).write_bytes(module("nvme_apple", "other"))
+        with self.assertRaisesRegex(ValueError, "vermagic"):
+            boot.check_update(self.root)
 
     def test_image_header_and_efi_section_bounds(self):
         image = self.files[IMAGE]

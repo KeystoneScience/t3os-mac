@@ -77,6 +77,18 @@ class RuntimeTests(unittest.TestCase):
             self.prepare(self.new)
         self.assertEqual(runtime.current(self.base), old)
 
+    def test_existing_healthy_release_survives_an_openbox_config_update(self):
+        first = self.prepare(self.old)
+        original = (first / "etc/xdg/t3os/openbox-rc.xml").read_bytes()
+        runtime.install_guest.OPENBOX.write_text("<keyboard></keyboard><new-option/>")
+        again = self.prepare(self.old)
+        self.assertEqual(original, (again / "etc/xdg/t3os/openbox-rc.xml").read_bytes())
+
+    def test_before_setup_fails_with_a_recovery_command(self):
+        with self.assertRaisesRegex(ValueError, "t3os-m4 prepare"), runtime.lock(self.base, "verify"):
+            self.fail("Cannot launch before preparing")
+        self.assertFalse(self.base.exists())
+
     def test_no_rehearsal_download_or_storage_redirect(self):
         self.base.symlink_to(self.top)
         with self.assertRaises(ValueError):
