@@ -83,9 +83,10 @@ def in_space(n: int, *argv: str, cwd: str | None = None, unit: str | None = None
                      "GOPATH", "GOBIN", "CARGO_HOME",
                      "LP_NUM_THREADS", "MAGICK_THREAD_LIMIT", "GOMAXPROCS", "MAKEFLAGS", "CARGO_BUILD_JOBS"):
             options.extend(["-E", name])
+    directory = "--property=WorkingDirectory=/" if GUEST and cwd == "/" else f"--working-directory={cwd}"
     subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no",
                     f"--slice={slice_name(n)}", "-E", f"DISPLAY={display(n)}", *options,
-                    *([f"--working-directory={cwd}"] if cwd else []), *([f"--unit={unit}"] if unit else []),
+                    *([directory] if cwd else []), *([f"--unit={unit}"] if unit else []),
                     "--", *argv], check=True, **({"timeout": 20} if GUEST else {}))
 
 
