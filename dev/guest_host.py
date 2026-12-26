@@ -22,6 +22,12 @@ BINARIES = {
 }
 
 
+class SetupError(ValueError):
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
 def digest(path):
     sha = hashlib.sha256()
     with path.open("rb") as file:
@@ -40,26 +46,37 @@ def local_path(path, directory=False):
             raise ValueError("Expected project state owned by this account without shared write access")
 
 
-def validate_tools(tools):
+def validate_tools(tools, *, controller_only=False):
     local_path(tools, directory=True)
     for relative, expected in BINARIES.items():
+        if controller_only and relative != "bin/limactl":
+            continue
         path = tools / relative
         local_path(path)
         if not path.is_file() or digest(path) != expected:
-            raise ValueError("Lima differs from the reviewed release. Check the project-local tools.")
+            raise SetupError("lima-version", "Lima differs from the reviewed release. Check the project-local tools.")
     if not os.access(tools / "bin/limactl", os.X_OK):
         raise ValueError("The local Lima command is not executable")
 
 
-def preflight(root, state, manifest, free):
+def validate_control(state):
+    home = state / "lima"
+    for directory in (state, home, home / "t3os", home / "_config"):
+        local_path(directory, directory=True)
+    for name in ("lima.yaml", "disk"):
+        local_path(home / "t3os" / name)
+    validate_tools(state / "tools", controller_only=True)
+
+
+def preflight(root, state, manifest, free, *, creating=False):
     if platform.system() != "Darwin" or platform.machine() != "arm64" or os.geteuid() == 0:
-        raise ValueError("Use an ordinary account on an Apple Silicon Mac")
+        raise SetupError("unsupported-host", "Use an ordinary account on an Apple Silicon Mac")
     if sys.version_info < (3, 9):
         raise ValueError("Use Python 3.9 or newer")
     if subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.hv_support"], timeout=5).strip() != b"1":
-        raise ValueError("macOS virtualization is unavailable")
+        raise SetupError("virtualization", "macOS virtualization is unavailable")
     if state.parent != root:
-        raise ValueError("Use the lead checkout for VM setup")
+        raise SetupError("checkout", "Use the lead checkout for VM setup")
     if subprocess.run(["git", "check-ignore", "-q", ".local/"], cwd=root).returncode:
         raise ValueError("Git must ignore .local/ before setup")
     for command in (("ls-files", "-z"), ("ls-tree", "-z", "HEAD")):
@@ -67,11 +84,11 @@ def preflight(root, state, manifest, free):
                           check=True, timeout=10).stdout:
             raise ValueError("Git must not track local VM state")
     if manifest.is_symlink() or digest(manifest) != MANIFEST_HASH:
-        raise ValueError("The VM manifest differs from the reviewed configuration")
+        raise SetupError("configuration", "The VM manifest differs from the reviewed configuration")
     home = state / "lima"
     vm = home / "t3os"
     if len(os.fsencode(vm / "ssh.sock.1234567890123456")) >= 104:
-        raise ValueError("Lima needs a shorter checkout path for its macOS socket")
+        raise SetupError("socket-path", "Lima needs a shorter checkout path for its macOS socket")
     tools = state / "tools"
     for directory in (state, tools, home, vm):
         local_path(directory, directory=True)
@@ -79,7 +96,7 @@ def preflight(root, state, manifest, free):
     for override in ("default.yaml", "override.yaml"):
         path = home / "_config" / override
         if path.exists() or path.is_symlink():
-            raise ValueError("Custom Lima overrides found. Review project isolation before setup.")
+            raise SetupError("configuration", "Custom Lima overrides found. Review project isolation before setup.")
     for name in ("heavy.lock", "sessions.lock", "last-test", "last-verify"):
         local_path(state / name)
     if tools.exists():
@@ -87,15 +104,18 @@ def preflight(root, state, manifest, free):
     if home.exists() and any(p.parent != vm for p in home.glob("*/lima.yaml")):
         raise ValueError("Unexpected second VM in project storage")
     if vm.exists():
+        creation = result(state / "last-create")
+        if not creating and creation and creation[2] != "passed":
+            raise SetupError("incomplete-creation", "Incomplete VM creation. See docs/guest-setup.md before recovery.")
         for path in (vm / "disk", vm / "lima.yaml"):
             local_path(path)
-            if not path.is_file():
-                raise ValueError("Incomplete VM. Check existing files before recovery.")
+            if not path.is_file() or not path.stat().st_size:
+                raise SetupError("incomplete-creation", "Incomplete VM. See docs/guest-setup.md before recovery.")
         if not tools.exists() or digest(vm / "lima.yaml") != MANIFEST_HASH:
-            raise ValueError("Existing guest settings or tools do not match. Nothing replaced.")
+            raise SetupError("configuration", "Existing guest settings or tools do not match. Nothing replaced.")
         return "existing"
     if free < NEW_GUEST_BYTES:
-        raise ValueError("New setup needs 48.7 GB free including the host reserve")
+        raise SetupError("host-storage", "New setup needs 48.7 GB free including the host reserve")
     return "new"
 
 

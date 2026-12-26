@@ -30,16 +30,28 @@ directory. The guest gets 4 vCPUs, 6 GiB of RAM and a test account. The
 Mac shares no folders, credentials or devices. WebKit is included. The
 tested guest had over 12 GiB free even with optional Chrome installed.
 
-Stop on a checksum mismatch or an unexpected VM. If setup was interrupted,
-check `dev/guest health`. A repeat of `bootstrap` leaves an existing VM
-alone. For a complete disk and manifest, start the guest and check the
-installed revision. If the package or tool setup failed, fix the reported
-problem before running `dev/guest setup` and `dev/guest verify` in that VM.
-Preserve any partial files for inspection. Never create a replacement on resume.
+Stop on a checksum mismatch or an unexpected VM. A repeat of `bootstrap`
+leaves an existing VM alone. Check `dev/guest report` for the last completed
+step. A guest created before result tracking may have no creation record.
 
 The pinned Ubuntu image needs a virtual disk of at least 3.5 GiB.
 If the image expires, compare a replacement with Canonical's published
 SHA256SUMS and review the manifest before updating its hash.
+
+### Recover interrupted setup
+
+- If creation stopped before the VM was complete, keep the partial directory.
+  Confirm that no VM or project job is running and that this VM never held
+  work. Only with the owner's approval, move the partial `.local/lima/t3os`
+  directory to an unused location under `.local/` outside `lima/`. Check free
+  space again before a fresh setup. Never replace an existing guest on resume.
+- If creation finished but `Installed: missing` appears, inspect the setup
+  failure. Once resolved, run `dev/guest setup` in the same VM.
+- If verification failed, review the failing step and run `dev/guest verify`
+  on the installed revision. Do not reinstall the guest to rerun a test.
+- If the checkout changed the expected manifest or Lima version, use the
+  original reviewed checkout to pause the guest. Review the new pins before
+  migrating. Never overwrite a VM configuration or executable to pass a check.
 
 ## Resume
 

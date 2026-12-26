@@ -20,6 +20,16 @@ import guest_host as host
 COMMIT = "a" * 40
 
 
+def load_driver(root):
+    loader = SourceFileLoader("guest_driver", str(DEV / "guest"))
+    driver = module_from_spec(spec_from_loader(loader.name, loader))
+    with patch.object(os, "chdir"), patch.object(subprocess, "check_output", return_value=str(root / ".git")), \
+            patch.dict(os.environ, USER="tester"):
+        loader.exec_module(driver)
+    driver.root = root
+    return driver
+
+
 class HostTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
@@ -35,6 +45,97 @@ class HostTests(unittest.TestCase):
 
     def preflight(self, free=host.NEW_GUEST_BYTES):
         return host.preflight(self.root, self.state, self.manifest, free)
+
+    def existing_guest(self):
+        driver = load_driver(self.root)
+        self.vm.mkdir(mode=0o700, parents=True)
+        (self.vm / "lima.yaml").write_bytes(self.manifest.read_bytes())
+        (self.vm / "disk").write_bytes(b"fixture")
+        pins = {}
+        for relative in host.BINARIES:
+            path = self.state / "tools" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture")
+            path.chmod(0o700)
+            pins[relative] = host.digest(path)
+        self.stack.enter_context(patch.object(host, "BINARIES", pins))
+        self.stack.enter_context(patch.object(driver, "host_free", return_value=host.NEW_GUEST_BYTES))
+        self.output.side_effect = lambda args, **kwargs: b"1" if args[0] == "/usr/sbin/sysctl" else COMMIT
+        self.terminal = self.stack.enter_context(redirect_stdout(io.StringIO()))
+        self.running = True
+        self.installed = b"Installed: " + COMMIT.encode() + b"\n"
+
+        def lima(action, *args, **kwargs):
+            if action == "list":
+                return Mock(stdout="Running" if self.running else "Stopped")
+            if action == "shell":
+                return Mock(stdout=self.installed if "Installed:" in args[-1] else b"")
+            self.assertEqual(action, "stop")
+            self.running = False
+
+        self.stack.enter_context(patch.object(driver, "lima", side_effect=lima))
+        return driver
+
+    def test_stop_survives_a_pin_change_but_start_fails_closed(self):
+        driver = self.existing_guest()
+        self.stack.enter_context(patch.object(host, "MANIFEST_HASH", "b" * 64))
+        self.assertEqual(driver.health(), "unverified")
+        self.assertIn("Guest: Running", self.terminal.getvalue())
+        with patch.object(sys, "argv", ["guest", "stop"]):
+            driver.main()
+        self.assertFalse(self.running)
+        with patch.object(sys, "argv", ["guest", "start"]), self.assertRaises(host.SetupError):
+            driver.main()
+        self.assertFalse(self.running)
+
+    def test_changed_control_binary_never_runs_even_for_recovery(self):
+        driver = self.existing_guest()
+        driver.tool.write_bytes(b"changed")
+        with patch.object(sys, "argv", ["guest", "stop", "--recover"]), self.assertRaises(host.SetupError):
+            driver.main()
+        driver.lima.assert_not_called()
+
+    def test_worktree_can_claim_shared_lock_without_vm_control(self):
+        driver = self.existing_guest()
+        driver.root = self.root / "worktree"
+        with patch.object(sys, "argv", ["guest", "lock", "true"]), \
+                patch.object(os, "execvp", side_effect=SystemExit(0)) as execute, self.assertRaises(SystemExit) as exit:
+            driver.main()
+        self.assertEqual(exit.exception.code, 0)
+        execute.assert_called_once_with("true", ["true"])
+        self.assertTrue((self.state / "heavy.lock").is_file())
+        with patch.object(sys, "argv", ["guest", "shell"]), self.assertRaisesRegex(ValueError, "lead checkout"):
+            driver.main()
+
+    def test_interrupted_create_blocks_start_and_preserves_saved_results(self):
+        driver = self.existing_guest()
+        host.save_result(driver.receipts["create"], COMMIT, "incomplete")
+        host.save_result(driver.verified, COMMIT, "failed")
+        with patch.object(sys, "argv", ["guest", "start"]), self.assertRaisesRegex(ValueError, "Incomplete"):
+            driver.main()
+        driver.report()
+        data = json.loads(self.terminal.getvalue())
+        self.assertEqual(data["reason"], "incomplete-creation")
+        self.assertEqual(data["tests"]["verify"], "failed")
+        self.assertEqual(data["tests"]["create"], "incomplete")
+        driver.lima.assert_not_called()
+
+    def test_bootstrap_cannot_turn_a_failed_check_into_success(self):
+        driver = self.existing_guest()
+        for commit, outcome in ((COMMIT, "failed"), (COMMIT, "incomplete"), ("b" * 40, "passed")):
+            host.save_result(driver.verified, commit, outcome)
+            with self.assertRaisesRegex(SystemExit, "verify"):
+                driver.bootstrap()
+        host.save_result(driver.verified, COMMIT, "passed")
+        self.installed = b""
+        with self.assertRaisesRegex(SystemExit, "No installed revision"):
+            driver.bootstrap()
+        self.assertIn("Installed: missing", self.terminal.getvalue())
+        self.assertNotIn("Resume with", self.terminal.getvalue())
+        self.installed = b"Installed: " + COMMIT.encode() + b"\n"
+        driver.bootstrap()
+        self.assertIn("Resume with", self.terminal.getvalue())
+        self.assertEqual({call.args[0] for call in driver.lima.call_args_list}, {"list", "shell"})
 
     def test_read_only_preflight_and_space_reserve(self):
         self.assertEqual(self.preflight(), "new")
@@ -197,11 +298,7 @@ class GuestDriverTests(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
-        loader = SourceFileLoader("guest_driver", str(DEV / "guest"))
-        driver = module_from_spec(spec_from_loader(loader.name, loader))
-        with patch.object(os, "chdir"), patch.object(subprocess, "check_output", return_value=str(root / ".git")), \
-                patch.dict(os.environ, USER="tester"):
-            loader.exec_module(driver)
+        driver = load_driver(root)
         self.driver = driver
         self.stdout = stack.enter_context(redirect_stdout(io.StringIO()))
         self.preflight = stack.enter_context(patch.object(host, "preflight"))

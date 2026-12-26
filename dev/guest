@@ -29,7 +29,8 @@ lease = state / "sessions.lock"
 last = state / "last-test"
 verified = state / "last-verify"
 receipts = {"smoke": last, "verify": verified}
-for check in ("sessions", "chrome-test", "check-updates", "m4-test", "m4-fresh", "m4-audit", "m4-package", "m4-kit"):
+for check in ("create", "setup", "verify-tools", "stack-test", "desktop-test", "webkit-test", "sessions",
+              "chrome-test", "check-updates", "m4-test", "m4-fresh", "m4-audit", "m4-package", "m4-kit"):
     receipts[check] = state / ("last-" + check)
 tool = state / "tools/bin/limactl"
 env = dict(HOME=str(state), USER=os.environ["USER"], PATH="/usr/bin:/bin:/usr/sbin:/sbin", LIMA_HOME=str(home))
@@ -65,10 +66,17 @@ def validate_instance():
         raise ValueError("Existing guest unavailable. No VM created.")
 
 
+@lru_cache(maxsize=1)
+def validate_control():
+    guest_host.validate_control(state)
+
+
 def status():
-    if not (vm / "lima.yaml").is_file() or not tool.is_file():
+    if not vm.exists():
         return "absent"
-    validate_instance()
+    if not (vm / "lima.yaml").is_file() or not tool.is_file():
+        return "incomplete"
+    validate_control()
     current = lima("list", "--format", "{{.Status}}", "t3os", capture_output=True, text=True).stdout.strip()
     return current if current in ("Running", "Stopped", "Broken", "Installing", "Uninitialized") else "unknown"
 
@@ -111,18 +119,29 @@ def health():
     print("Guest:", current, flush=True)
     if current == "Running":
         try:
+            validate_instance()
+        except (ValueError, OSError, subprocess.SubprocessError):
+            print("Guest settings could not be verified. Use dev/guest check. A graceful stop is still available.")
+            return "unverified"
+        try:
             lines = probe(True).stdout.splitlines()
         except subprocess.SubprocessError:
             sys.exit("Guest health check failed. Check guest access, isolation and disk space.")
-        installed = False
+        installed = None
         for line in lines:
             if re.fullmatch(rb"Ubuntu 26\.04 aarch64/arm64, [0-9]+ byte pages, +[0-9]+ bytes free", line):
                 print(line.decode())
             if re.fullmatch(rb"Installed: [0-9a-f]{40}", line):
                 print(line.decode())
-                installed = True
+                installed = line.split()[-1].decode()
+        if not installed:
+            print("Installed: missing")
         print("Persistent workspaces:", workspace_status())
-        return "ready" if installed else "unprepared"
+        if not installed:
+            return "unprepared"
+        if guest_host.public_result(verified, installed) != "passed":
+            return "unverified"
+        return "ready"
     return current
 
 
@@ -309,6 +328,8 @@ def run_project(action, revision="HEAD"):
         return project_step(action, commit)
     path = receipts[action]
     guest_host.save_result(path, commit, "incomplete")
+    if action == "setup":
+        guest_host.save_result(verified, commit, "incomplete")
     result = "failed"
     try:
         response = project_step(action, commit)
@@ -426,22 +447,29 @@ def report():
     if not re.fullmatch("[a-f0-9]{40}", commit):
         sys.exit("Expected a checked-out commit")
     data = {"schema": 1, "target": "ubuntu-arm64-vm", "commit": commit, "native_boot": "not-tested",
-            "guest": "unavailable", "environment": "not-checked", "installed": "unknown", "tests": {}}
+            "guest": "unavailable", "environment": "not-checked", "installed": "unknown",
+            "tests": {name: guest_host.public_result(path, commit) for name, path in receipts.items()}}
+    reason = "project-state"
     try:
         mode = guest_host.preflight(root, state, manifest, host_free(True))
-        data["tests"] = {name: guest_host.public_result(path, commit) for name, path in receipts.items()}
+        reason = "vm-status"
         vm_status = "absent" if mode == "new" else status()
         if vm_status in ("Running", "Stopped", "absent"):
             data["guest"] = vm_status.lower()
+        else:
+            data["reason"] = reason
         if vm_status == "Running":
+            reason = "guest-probe"
             data["environment"] = "failed"
             lines = probe(True).stdout.splitlines()
             data["environment"] = "passed"
             data["installed"] = "missing"
             if any(line.startswith(b"Installed: ") for line in lines):
                 data["installed"] = "matches" if b"Installed: " + commit.encode() in lines else "different-commit"
+    except guest_host.SetupError as error:
+        data["reason"] = error.reason
     except (OSError, ValueError, subprocess.SubprocessError):
-        pass
+        data["reason"] = reason
     print(json.dumps(data, indent=2))
 
 
@@ -467,13 +495,29 @@ def check_setup():
     return mode
 
 
+def create_vm(commit):
+    if vm.exists() or vm.is_symlink():
+        sys.exit("Guest directory already exists. No VM created.")
+    lima("validate", manifest)
+    guest_host.save_result(receipts["create"], commit, "incomplete")
+    lima("create", "--name=t3os", manifest, timeout=1200)
+    if guest_host.preflight(root, state, manifest, host_free(), creating=True) != "existing" or status() != "Stopped":
+        sys.exit("Check the new VM before starting it.")
+    guest_host.save_result(receipts["create"], commit, "passed")
+
+
 def bootstrap():
     if check_setup() == "existing":
         result = health()
         if result == "unprepared":
             sys.exit("No installed revision found. Review the interrupted setup before using dev/guest setup.")
+        if result == "unverified":
+            sys.exit("The installed revision has no passing verification. Review dev/guest report and run dev/guest verify.")
         if result == "Stopped":
             print("VM left stopped. Use dev/guest start and dev/guest health to inspect it.")
+            record = guest_host.result(verified)
+            if record and record[2] != "passed":
+                sys.exit("Last verification did not pass. Review dev/guest report before running dev/guest verify.")
         elif result == "ready":
             print("Resume with dev/guest shell. To update reviewed source, use dev/guest sync.")
         else:
@@ -490,10 +534,7 @@ def bootstrap():
         guest_host.provision(state, manifest, env)
         if vm.exists() or vm.is_symlink() or host_free() < guest_host.NEW_GUEST_BYTES:
             sys.exit("Guest state or free space changed. Run dev/guest check.")
-        lima("validate", manifest)
-        lima("create", "--name=t3os", manifest, timeout=600)
-        if guest_host.preflight(root, state, manifest, host_free()) != "existing" or status() != "Stopped":
-            sys.exit("Check the new VM before starting it.")
+        create_vm(commit)
         lima("start", "--timeout=180s", "t3os", timeout=210)
         probe()
         run_project("setup", commit)
@@ -594,6 +635,10 @@ def main():
         guest_host.validate_tools(state / "tools")
     if not state.is_dir():
         sys.exit("Project state missing. See docs/guest-setup.md.")
+    if args.action == "stop" and state.parent != root:
+        sys.exit("Use the lead checkout for VM control.")
+    if args.action not in ("create", "lock", "stop"):
+        validate_instance()
     with ExitStack() as stack:
         shared = interactive and status() == "Running"
         access = claim(stack, lease, shared)
@@ -608,11 +653,7 @@ def main():
             os.set_inheritable(job.fileno(), True)
             os.execvp(args.command[0], args.command)
         if args.action == "create":
-            if vm.exists():
-                sys.exit("Guest directory already exists. Use start.")
-            lima("validate", manifest)
-            lima("create", "--name=t3os", manifest, timeout=600)
-            return
+            return create_vm(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
         current = status()
         if args.action == "stop":
             if current == "Running":
