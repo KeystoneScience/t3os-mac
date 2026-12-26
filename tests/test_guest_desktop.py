@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import select
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -248,6 +249,7 @@ class DesktopTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp, "ready")
             cmd = ('test -d "$CODEX_HOME" && test -d "$CLAUDE_CONFIG_DIR" && test -d "$T3CODE_HOME" '
+                   '&& test -d "$GOBIN" && test -d "$CARGO_HOME/bin" && test "$GOBIN" = "$GOPATH/bin" '
                    '&& test -r "$BASH_ENV" && test -r "$XAUTHORITY" && xdpyinfo >/dev/null '
                    '&& touch ' + shlex.quote(str(marker)))
             client.call("launch", command=cmd)
@@ -274,6 +276,30 @@ class DesktopTests(unittest.TestCase):
         self.closed("alpha", display)
         other.close()
         self.closed("bravo", second)
+
+    def test_nested_agent_keeps_its_child_when_the_outer_screen_closes(self):
+        runtime = Path(os.environ["T3OS_SPACES"])
+        client = Client("alpha")
+        self.addCleanup(client.close)
+        client.call("screen_info")
+        display = (runtime / "by-key/alpha").read_text().strip()
+        auth = (runtime / f"auth-{int(display[1:]) - 100}").read_text().strip()
+        env = dict(os.environ, DISPLAY=display, XAUTHORITY=auth)
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        agents = []
+        for name in ("codex", "claude"):
+            program = shutil.copy2("/bin/bash", tmp / name)
+            command = """bash -c 'echo ready; read -r -t 15 message && echo "$message"'; exit $?"""
+            agent = self.enterContext(subprocess.Popen([program, "-c", command], env=env, stdin=subprocess.PIPE,
+                                                       stdout=subprocess.PIPE, text=True))
+            self.assertTrue(select.select([agent.stdout], [], [], 3)[0])
+            self.assertEqual(agent.stdout.readline().strip(), "ready")
+            agents.append(agent)
+        client.close()
+        self.closed("alpha", display)
+        for agent in agents:
+            self.assertEqual(agent.communicate("alive\n", timeout=3)[0], "alive\n")
+            self.assertEqual(agent.returncode, 0)
 
     def test_real_desktop(self):
         self.assertEqual(os.uname().machine, "aarch64")

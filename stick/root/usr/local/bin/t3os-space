@@ -162,6 +162,26 @@ def stat(pid: int) -> tuple[int, str]:
     return int(fields[1]), fields[19]
 
 
+def keep_guest_process(pid: int, matched: dict[int, str]) -> bool:
+    ancestor = pid
+    seen = set()
+    while ancestor > 1:
+        if ancestor in seen:
+            return True
+        seen.add(ancestor)
+        parent, started = stat(ancestor)
+        if ancestor in matched and matched[ancestor] != started:
+            return True
+        with open(f"/proc/{ancestor}/comm", errors="replace") as f:
+            name = f.read().strip()
+        if ancestor == pid and name in ("tmux: server", "timeout"):
+            return True
+        if name in AGENTS:
+            return ancestor in matched
+        ancestor = parent
+    return False
+
+
 def on_display(n: int, key: str = "") -> dict[int, str]:
     """This user's processes outside space n's slice that were started with
     DISPLAY set to its display: pid -> start time. Agents start apps from
@@ -174,16 +194,25 @@ def on_display(n: int, key: str = "") -> dict[int, str]:
     want = {f"DISPLAY={display(n)}".encode(), f"DISPLAY={display(n)}.0".encode()}
     mark = {f"CLAUDE_CODE_SESSION_ID={key}".encode(), f"CODEX_THREAD_ID={key}".encode()} if key else set()
     envs: dict[int, set[bytes]] = {}
+    matched = {}
+    auth = f"XAUTHORITY={SPACES.auth_paths[n]}".encode() if GUEST else None
     for pid in map(int, filter(str.isdigit, os.listdir("/proc"))):
         try:
             if pid != os.getpid() and os.stat(f"/proc/{pid}").st_uid == os.getuid():
+                if GUEST:
+                    started = stat(pid)[1]
                 with open(f"/proc/{pid}/environ", "rb") as f:
-                    envs[pid] = set(f.read().split(b"\0"))
+                    env = set(f.read().split(b"\0"))
+                if GUEST:
+                    if auth in env and not want.isdisjoint(env):
+                        matched[pid] = started
+                else:
+                    envs[pid] = env
         except OSError:  # gone, or not readable
             continue
     found = {}
-    for pid, env in envs.items():
-        if want.isdisjoint(env) or (GUEST and f"XAUTHORITY={SPACES.auth_paths[n]}".encode() not in env):
+    for pid in (matched if GUEST else envs):
+        if not GUEST and want.isdisjoint(envs[pid]):
             continue
         try:
             # The space's own X server, window manager, and `launch` apps stop with its slice.
@@ -191,9 +220,9 @@ def on_display(n: int, key: str = "") -> dict[int, str]:
                 if f"/{slice_name(n)}/" in f.read():
                     continue
             if GUEST:
-                with open(f"/proc/{pid}/comm", errors="replace") as f:
-                    if f.read().strip() in AGENTS | {"tmux: server", "timeout"}:
-                        continue
+                if not keep_guest_process(pid, matched):
+                    found[pid] = matched[pid]
+                continue
             parent, found[pid] = stat(pid)
             while mark and not mark.isdisjoint(envs.get(parent, ())):
                 with open(f"/proc/{parent}/comm") as f:
