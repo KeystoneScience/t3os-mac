@@ -29,15 +29,18 @@ class GuestTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         self.use = stack.enter_context
-        self.root = Path(self.use(tempfile.TemporaryDirectory()))
+        self.base = Path(self.use(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.base / "releases/fixture"
         self.bin = self.root / "bin"
-        self.bin.mkdir()
+        self.bin.mkdir(parents=True)
+        self.current = self.base / "current"
+        self.current.symlink_to(self.root)
         self.hook = self.root / "lib/t3os/agent-shell.sh"
         self.hook.parent.mkdir(parents=True)
         self.hook.touch()
-        self.use(mock.patch.dict(os.environ, {"T3OS_GUEST_ROOT": str(self.root), "T3OS_SPACES": str(self.root),
+        self.use(mock.patch.dict(os.environ, {"T3OS_GUEST_ROOT": str(self.root), "T3OS_SPACES": str(self.base),
                                               "BASH_ENV": str(self.hook), "PATH": str(self.bin),
-                                              "HOME": str(self.root)}, clear=True))
+                                              "HOME": str(self.base)}, clear=True))
         self.use(mock.patch.object(t3os, "curl", side_effect=AssertionError))
 
     def command(self, module, *args):
@@ -49,6 +52,7 @@ class GuestTests(unittest.TestCase):
             except SystemExit as exit:
                 code = exit.code
         self.assertNotIn("private-value", output.getvalue())
+        self.assertNotIn(str(self.base), output.getvalue())
         return code, output.getvalue()
 
     def test_local_info_and_guide(self):
@@ -75,7 +79,10 @@ class GuestTests(unittest.TestCase):
         (self.root / "M4").touch()
         self.assertIn("t3os-m4 prepare", self.command(t3os, "update")[1])
         self.assertEqual(json.loads(self.command(doctor, "--json")[1])[0]["name"], "m4")
-        self.assertEqual(json.loads(self.command(doctor, "--share")[1])[0]["name"], "box1")
+        self.claude.write_text("private-value")
+        checks = self.report(1, "--share")
+        self.assertEqual(checks["screen.claude-desktop"]["status"], "FAIL")
+        self.assertEqual(checks["screen.codex-desktop"]["status"], "ok")
 
     def test_doctor_executes_the_installed_command(self):
         for path in (self.bin / "t3os-doctor", t3os.DOCTOR):
@@ -91,6 +98,23 @@ class GuestTests(unittest.TestCase):
                 self.assertEqual(self.command(doctor, arg)[0], 2)
 
     def prepare(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("guest Codex settings require tomllib")
+        self.desktop = self.hook.with_name("desktop_mcp.py")
+        self.desktop.touch()
+        self.script = str(self.current / "lib/t3os/desktop_mcp.py")
+        self.codex = self.base / "state/codex/config.toml"
+        self.claude = self.base / "state/claude/.claude.json"
+        (self.base / "state").mkdir(mode=0o700)
+        for variable, config in (("CODEX_HOME", self.codex), ("CLAUDE_CONFIG_DIR", self.claude)):
+            os.environ[variable] = str(config.parent)
+            config.parent.mkdir(mode=0o700)
+            config.touch(mode=0o600)
+        self.codex.write_text('[mcp_servers.desktop]\ncommand = "/usr/bin/python3"\n'
+                              f'args = ["-B", {json.dumps(self.script)}]\n'
+                              'env_vars = ["T3OS_SPACES", "T3OS_GUEST_ROOT", "XDG_RUNTIME_DIR", "T3OS_BROWSER"]\n')
+        self.server = {"type": "stdio", "command": "/usr/bin/python3", "args": ["-B", self.script]}
+        self.claude.write_text(json.dumps({"mcpServers": {"desktop": self.server}}))
         for tier in [*doctor.TOOL_TIERS.values(), doctor.LINUX_BUILD, ["codex", "claude", "launch", "t3os-browser"]]:
             for name in tier:
                 (self.bin / (name[-1] if isinstance(name, tuple) else name)).touch(mode=0o755)
@@ -100,6 +124,7 @@ class GuestTests(unittest.TestCase):
             (self.bin / name).write_bytes(b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00")
             (self.bin / name).chmod(0o700)
         self.use(mock.patch.object(doctor.pwd, "getpwuid", return_value=SimpleNamespace(pw_shell="/bin/bash", pw_name="tester")))
+        self.use(mock.patch.object(doctor.socket, "gethostname", return_value="sample-machine"))
         self.use(mock.patch.object(doctor.platform, "system", return_value="Linux"))
         self.machine = self.use(mock.patch.object(doctor.platform, "machine", return_value="aarch64"))
         self.files = {"/etc/os-release": 'ID=ubuntu\nVERSION_ID="26.04"\n',
@@ -119,7 +144,7 @@ class GuestTests(unittest.TestCase):
             return 0, "private-value", "private-value"
 
         self.use(mock.patch.object(doctor, "run", side_effect=run))
-        self.socket = self.root / "ctl.sock"
+        self.socket = self.base / "ctl.sock"
         self.use(socket.socket(socket.AF_UNIX)).bind(str(self.socket))
         self.socket.chmod(0o600)
         self.spaces = self.use(mock.patch.object(doctor, "list_spaces", return_value={"1": "private-value"}))
@@ -137,22 +162,118 @@ class GuestTests(unittest.TestCase):
     def test_wrapped_guest_checks_and_masking(self):
         self.prepare()
         checks = self.report()
+        self.assertIn("screen.codex-desktop", checks)
+        self.assertIn("screen.claude-desktop", checks)
         self.assertTrue(all(c["status"] == "ok" for c in checks.values()))
         self.disk.assert_called_once_with(self.root)
         self.spaces.assert_called_once_with(str(self.socket))
-        self.assertEqual(self.mcp.call_args.args[0], ["/usr/bin/python3", str(self.hook.with_name("desktop_mcp.py"))])
+        self.mcp.assert_called_once()
+        self.assertEqual(self.mcp.call_args.args[0], ["/usr/bin/python3", str(self.desktop)])
         messages = self.mcp.call_args.kwargs["input"].splitlines()
         self.assertEqual([json.loads(m)["method"] for m in messages],
                          ["initialize", "notifications/initialized", "tools/list"])
         self.assertEqual(self.report(flag="--share"), checks)
         self.assertIn("Ubuntu 26.04", self.command(doctor)[1])
 
+    def test_older_desktop_settings_and_unrelated_preferences_still_work(self):
+        self.prepare()
+        old = self.codex.read_text().replace('"-B", ', '').replace(', "T3OS_BROWSER"', '')
+        self.codex.write_text('model = "private-value"\n' + old)
+        self.claude.write_text(json.dumps({"other": "private-value", "mcpServers": {
+            "desktop": {**self.server, "args": [self.script]}, "other": {"command": "private-value"}}}))
+        self.report()
+        self.report(flag="--share")
+
+    def assert_desktop_failure(self, *providers):
+        self.mcp.reset_mock()
+        checks = self.report(1)
+        self.assertEqual({key for key, result in checks.items() if result["status"] == "FAIL"},
+                         {f"screen.{name}-desktop" for name in providers})
+        self.mcp.assert_called_once()
+        self.assertEqual(self.mcp.call_args.args[0], ["/usr/bin/python3", str(self.desktop)])
+
+    def test_bad_codex_registration_does_not_hide_a_working_claude(self):
+        self.prepare()
+        valid = self.codex.read_text()
+        for text in ("", "[private-value", valid + "enabled = false\n", valid + 'url = "private-value"\n',
+                     valid.replace("/usr/bin/python3", "private-value"), valid.replace(self.script, "private-value"),
+                     valid.replace('"-B"', '"-c"'), valid.replace('"T3OS_SPACES"', '"private-value"'),
+                     valid.replace('["T3OS_SPACES"', '[1, "T3OS_SPACES"'), valid + 'disabled_tools = "screenshot"\n',
+                     valid + "disabled_tools = {a = 2}\n", valid + 'enabled_tools = ["launch"]\n',
+                     valid + 'env = {T3OS_GUEST_ROOT = "private-value"}\n', valid + 'disabled_tools = ["launch"]\n'):
+            with self.subTest(text=text):
+                self.codex.write_text(text)
+                self.assert_desktop_failure("codex")
+
+    def test_bad_claude_registration_does_not_hide_a_working_codex(self):
+        self.prepare()
+        self.claude.write_text(json.dumps({"disabledMcpServers": ["desktop"], "mcpServers": {"desktop": self.server}}))
+        self.assert_desktop_failure("claude")
+        for change in ({"type": "http"}, {"disabled": True}, {"enabled": False}, {"command": "private-value"},
+                       {"args": self.script}, {"args": ["-B", "private-value"]},
+                       {"env": {"T3OS_SPACES": "private-value"}}):
+            with self.subTest(change=change):
+                self.claude.write_text(json.dumps({"mcpServers": {"desktop": {**self.server, **change}}}))
+                self.assert_desktop_failure("claude")
+        for text in ("[private-value", "{}", '{"mcpServers":{"desktop":[]}}'):
+            with self.subTest(text=text):
+                self.claude.write_text(text)
+                self.assert_desktop_failure("claude")
+
+    def test_missing_or_redirected_settings_fail_even_when_the_server_works(self):
+        self.prepare()
+        original = self.codex.with_name("private-value")
+        self.codex.rename(original)
+        self.assert_desktop_failure("codex")
+        self.codex.symlink_to(original)
+        self.assert_desktop_failure("codex")
+        self.codex.unlink()
+        os.mkfifo(self.codex, mode=0o600)
+        self.assert_desktop_failure("codex")
+        self.claude.unlink()
+        self.assert_desktop_failure("codex", "claude")
+        self.assertEqual(self.command(doctor, "--share")[0], 1)
+        self.assertEqual(self.command(doctor)[0], 1)
+
+    def test_only_private_provider_homes_in_the_active_install_are_checked(self):
+        self.prepare()
+        copy = self.claude.parent / "config.toml"
+        copy.touch(mode=0o600)
+        copy.write_bytes(self.codex.read_bytes())
+        with mock.patch.dict(os.environ, CODEX_HOME=str(self.claude.parent)):
+            self.assert_desktop_failure("codex")
+        del os.environ["CLAUDE_CONFIG_DIR"]
+        self.assert_desktop_failure("claude")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.claude.parent)
+        self.claude.chmod(0o640)
+        self.assert_desktop_failure("claude")
+        self.claude.chmod(0o600)
+        moved = self.base / "private-value"
+        self.claude.parent.rename(moved)
+        self.claude.parent.symlink_to(moved)
+        self.assert_desktop_failure("claude")
+        self.codex.parent.chmod(0o750)
+        self.assert_desktop_failure("codex", "claude")
+
+    def test_a_stale_current_link_cannot_pass_for_the_running_release(self):
+        self.prepare()
+        self.current.unlink()
+        self.assert_desktop_failure("codex", "claude")
+        self.current.symlink_to(self.base / "releases/private-value")
+        self.assert_desktop_failure("codex", "claude")
+
+    def test_a_redirected_packaged_script_is_never_started(self):
+        self.prepare()
+        self.desktop.unlink()
+        self.desktop.symlink_to(self.hook)
+        self.assertEqual(self.report(1)["screen.desktop-mcp"]["status"], "FAIL")
+        self.mcp.assert_not_called()
+
     def test_public_report_keeps_guest_labels_and_redacts_machine_names(self):
         self.prepare()
         host = {"name": "guest", "checks": {
             "tools": {"status": "FAIL", "detail": "guest: tester on sample-machine"}}}
-        with mock.patch.object(doctor.socket, "gethostname", return_value="sample-machine"):
-            report = doctor.mask(host, 1)
+        report = doctor.mask(host, 1)
         self.assertEqual(report["checks"]["tools"]["detail"], "guest: USER on box1")
 
     def test_platform_is_native_ubuntu_arm64(self):
