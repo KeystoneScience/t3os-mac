@@ -143,33 +143,46 @@ def check_base(packages, kernel):
         raise ValueError("Aurora graphics packages disagree on version")
 
 
-def native_base(strict=True, require_tools=True):
+def native_base(strict=True, require_tools=True, *, progress=None):
+    def step(name):
+        if progress is not None:
+            progress["stage"] = name
+
+    step("linux-arm64")
     if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() == 0:
         raise ValueError("Run as an ordinary user on Aurora Ubuntu ARM64")
+    step("user-account")
     home = Path.home()
     info = pwd.getpwuid(os.geteuid())
     if (home != Path(info.pw_dir) or not re.fullmatch(r"/home/[a-zA-Z0-9][a-zA-Z0-9_.-]*", str(home))
             or home.resolve(strict=True) != home or home.stat().st_uid != os.geteuid()):
         raise ValueError("Unexpected home directory")
-    if subprocess.run(["/usr/bin/systemd-detect-virt", "--quiet"], timeout=5).returncode != 1:
+    step("physical-machine")
+    if subprocess.run(["/usr/bin/systemd-detect-virt", "--quiet"], timeout=5, capture_output=True).returncode != 1:
         raise ValueError("Native activation refuses virtual machines and containers")
+    step("ubuntu-and-board")
     facts = (platform.machine(), ubuntu_tools.output("/usr/bin/dpkg", "--print-architecture"),
              platform.freedesktop_os_release(), Path("/sys/firmware/devicetree/base/compatible").read_bytes())
     identity(*facts)
     kernel = platform.release()
     try:
+        step("kernel")
         check_machine(*facts, kernel, Path("/boot", "config-" + kernel).read_text(), os.sysconf("SC_PAGE_SIZE"),
                       Path("/proc/cmdline").read_text())
+        step("aurora-packages")
         provided = set()
         packages = read_packages(Path("/var/lib/dpkg/status").read_text(), provided)
         check_base(packages, kernel)
         missing = sorted(set(dependencies()) - packages.keys() - provided)
+        if progress is not None:
+            progress["missing_dependencies"] = len(missing)
         if require_tools and missing:
             raise ValueError("Missing userland packages: " + ", ".join(missing))
     except (ValueError, OSError):
         if strict:
             raise
         print("Platform packages changed. Run t3os-m4 check before updating. Keep active work safe.", file=sys.stderr)
+    step("user-session")
     runtime = Path(f"/run/user/{os.getuid()}")
     if (os.environ.get("XDG_RUNTIME_DIR") != str(runtime) or not (runtime / "bus").is_socket()
             or runtime.lstat().st_uid != os.getuid() or runtime.lstat().st_mode & 0o077

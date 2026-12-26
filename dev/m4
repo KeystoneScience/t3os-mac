@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guest_artifacts
 import m4_platform
 import m4_release
+import m4_report
 import m4_runtime as runtime
 
 
@@ -22,6 +23,7 @@ def main():
     parser = argparse.ArgumentParser(description="T3 OS user tools for Aurora Ubuntu on the base M4 Mac mini.")
     verbs = parser.add_subparsers(required=True, dest="action")
     verbs.add_parser("plan", help="show the pinned prerequisites without inspecting this computer")
+    verbs.add_parser("report", help="print a private-data-free prerequisite summary without activating tools")
     verbs.add_parser("check", help="check the running native system without making changes")
     check = verbs.add_parser("check-package", help="verify an application package and simulate its installation")
     check.add_argument("file", type=Path)
@@ -46,6 +48,8 @@ def main():
         if options.action in ("run", "desktop") and options.args[:1] == ["--"]:
             options.args = options.args[1:]
     action = options.action
+    if action == "report":
+        return m4_report.show(runtime.SOURCE)
     if action == "plan":
         pins = guest_artifacts.plan("arm64")
         print(json.dumps({
@@ -107,7 +111,7 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (ValueError, KeyError, OSError, subprocess.SubprocessError, tarfile.TarError, zipfile.BadZipFile) as error:
         sys.exit(str(error) if isinstance(error, ValueError) else
                  f"T3 OS command failed ({type(error).__name__}). Check the platform and staged release.")

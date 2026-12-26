@@ -29,7 +29,7 @@ lease = state / "sessions.lock"
 last = state / "last-test"
 verified = state / "last-verify"
 receipts = {"smoke": last, "verify": verified}
-for check in ("sessions", "chrome-test", "check-updates", "m4-test", "m4-fresh", "m4-audit", "m4-package"):
+for check in ("sessions", "chrome-test", "check-updates", "m4-test", "m4-fresh", "m4-audit", "m4-package", "m4-kit"):
     receipts[check] = state / ("last-" + check)
 tool = state / "tools/bin/limactl"
 env = dict(HOME=str(state), USER=os.environ["USER"], PATH="/usr/bin:/bin:/usr/sbin:/sbin", LIMA_HOME=str(home))
@@ -306,15 +306,18 @@ def project_step(action, commit):
         if host_free() <= 23_000_000_000 + 2 * 2**30:
             sys.exit("Allow 2 GiB above the host storage limit for update checks")
         return with_source(commit, "timeout 900 python3 -B dev/guest_updates.py", 925)
-    if action == "m4-package":
-        result = with_source(commit, """
-            timeout 90 python3 -B dev/build_m4.py "$work/kit.deb" >&2
-            test "$(stat -c %s "$work/kit.deb")" -lt 16777216
-            cat "$work/kit.deb"
+    if action in ("m4-package", "m4-kit"):
+        kit = action == "m4-kit"
+        extension = "tar.gz" if kit else "deb"
+        option = "--kit" if kit else ""
+        result = with_source(commit, f"""
+            timeout 90 python3 -B dev/build_m4.py {option} "$work/kit.{extension}" >&2
+            test "$(stat -c %s "$work/kit.{extension}")" -lt 16777216
+            cat "$work/kit.{extension}"
         """, 110, stdout=subprocess.PIPE)
-        if not result.stdout.startswith(b"!<arch>\ndebian-binary"):
+        if not result.stdout.startswith(b"\x1f\x8b" if kit else b"!<arch>\ndebian-binary"):
             sys.exit("Invalid package returned by the builder")
-        target = state / f"t3os-m4-{commit}.deb"
+        target = state / f"t3os-m4-{commit}.{extension}"
         guest_host.export_package(target, result.stdout)
         print("Package:", target)
         print("Checksum:", target.name + ".sha256")
@@ -499,6 +502,7 @@ def main():
         "screen": "list, watch, or send a key, click or text to a live screen ID",
         "verify": "Run all installed guest checks on HEAD, with optional --stop",
         "m4-package": "Build the ARM64 application package in the guest and save it under .local",
+        "m4-kit": "Export the package, checksum, read-only checker and instructions for testers",
         "m4-test": "Rehearse the M4 user tools in temporary guest directories",
         "m4-tour": "Record a WebKit desktop demo from the packaged M4 candidate inside the VM",
         "m4-fresh": "Rehearse with a fresh download of the pinned runtimes in the VM",

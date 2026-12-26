@@ -167,7 +167,7 @@ def public_result(path, commit):
 
 def export_package(path, contents):
     expected = f"{hashlib.sha256(contents).hexdigest()}  {path.name}\n".encode()
-    files = [(path, contents), (path.with_suffix(".deb.sha256"), expected)]
+    files = [(path, contents), (path.with_name(path.name + ".sha256"), expected)]
     for dest, data in files:
         local_path(dest)
         if dest.exists() and (dest.stat().st_size != len(data) or dest.read_bytes() != data):

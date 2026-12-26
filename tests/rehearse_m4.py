@@ -1,9 +1,11 @@
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,11 +20,34 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def check_kit(directory, package):
+    archive = directory / "kit.tar.gz"
+    run(sys.executable, "-B", ROOT / "dev/build_m4.py", "--kit", archive, timeout=90)
+    kit = directory / "tester"
+    kit.mkdir()
+    with tarfile.open(archive, "r:gz") as tar:
+        for member in tar:
+            path = Path(member.name)
+            require(path.parent == Path("t3os-m4-test") and member.isreg(), "Unexpected tester kit member")
+            with (kit / path.name).open("xb") as output:
+                output.write(tar.extractfile(member).read())
+    candidate = kit / "t3os-m4.deb"
+    require(candidate.read_bytes() == package.read_bytes(), "Kit and standalone package differ")
+    for stage in ("physical-machine", "package-integrity"):
+        check = subprocess.run([sys.executable, "-IB", kit / "check.py"], capture_output=True, timeout=15)
+        result = json.loads(check.stdout)
+        require(check.returncode == 1 and result["stage"] == stage and result["status"] == "blocked"
+                and result["install_plan"] == "not-checked", "Unexpected tester report")
+        candidate.write_bytes(b"damaged")
+    print("Tester kit verified. VM and damaged package blocked before installation.", flush=True)
+
+
 def package(directory):
     packages = [directory / "candidate.deb", directory / "repeat.deb"]
     for path in packages:
         run(sys.executable, "-B", ROOT / "dev/build_m4.py", path, timeout=90)
     require(packages[0].read_bytes() == packages[1].read_bytes(), "Package builds differ")
+    check_kit(directory, packages[0])
     run("dpkg-deb", "--control", packages[0], directory / "control")
     require({p.name for p in (directory / "control").iterdir()} == {"control"}, "Unexpected package scripts")
     run("dpkg-deb", "--extract", packages[0], directory / "extracted")
