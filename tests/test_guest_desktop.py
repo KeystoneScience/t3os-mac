@@ -27,6 +27,30 @@ class Page(BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = self.path[1:]
+        if name == "input":
+            return self.serve("""<!doctype html><meta charset="utf-8"><title>Drag ready</title>
+                <style>
+                body {display:grid;grid-template-columns:240px 240px;gap:80px;margin:100px}
+                div,textarea {height:112px;width:240px;padding:0;border:none;resize:none}
+                </style>
+                <div id="source" draggable="true" style="background:#6f328e"></div>
+                <div id="target" style="background:#057856"></div>
+                <textarea id="first" style="background:#edf524"></textarea>
+                <textarea id="second" style="background:#12a0ad"></textarea>
+                <script>
+                source.ondragstart = e => e.dataTransfer.setData('text/plain','fixture');
+                target.ondragover = e => e.preventDefault();
+                target.ondrop = e => {
+                    e.preventDefault();
+                    if (e.dataTransfer.getData('text/plain') === 'fixture') document.title = 'Dropped';
+                };
+                document.onkeydown = e => {
+                    if (e.key !== 'F5') return;
+                    e.preventDefault();
+                    if (!e.altKey && first.value === 'café' && second.value === 'line one\\nline two')
+                        document.title = 'Input verified';
+                };
+                </script>""")
         if name not in COLORS:
             self.send_error(404)
             return
@@ -53,6 +77,9 @@ class Page(BaseHTTPRequestHandler):
           }}
         }};
         </script>"""
+        self.serve(page)
+
+    def serve(self, page):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
@@ -69,12 +96,12 @@ def wait(check, error, timeout=15):
 
 
 class Client:
-    def __init__(self, name):
+    def __init__(self, name, cwd=None):
         self.name = name
         self.seq = 0
         self.identity = {"CODEX_THREAD_ID": name} if name == "alpha" else {"CLAUDE_CODE_SESSION_ID": name}
         self.proc = subprocess.Popen([sys.executable, f"{ROOT}/lib/t3os/desktop_mcp.py"],
-                                     env={**os.environ, **self.identity},
+                                     env={**os.environ, **self.identity}, cwd=cwd,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def close(self):
@@ -115,6 +142,53 @@ class Client:
 
 @unittest.skipUnless(ROOT and CAPTURES, "run dev/guest desktop-test")
 class DesktopTests(unittest.TestCase):
+    def test_drop_focus_after_accents_multiline_input_and_function_key(self):
+        server = self.enterContext(HTTPServer(("127.0.0.1", 0), Page))
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        client = Client("alpha")
+        self.addCleanup(client.close)
+        client.call("open_url", url=f"http://127.0.0.1:{server.server_port}/input")
+        client.title("Drag ready")
+
+        def points():
+            image = client.screenshot()
+            locations = []
+            for color in ("6f328e", "057856", "edf524", "12a0ad"):
+                offset = image.tobytes().find(bytes.fromhex(color) * 80)
+                if offset < 0:
+                    return None
+                y, x = divmod(offset // 3, image.width)
+                locations.append((x + 75, y + 48))
+            return locations
+
+        source, target, first, second = wait(points, "input page did not render", timeout=5)
+        client.call("drag", x1=source[0], y1=source[1], x2=target[0], y2=target[1])
+        client.title("Dropped")
+        client.call("click", x=first[0], y=first[1])
+        client.call("type_text", text="café")
+        client.call("click", x=second[0], y=second[1])
+        client.call("type_text", text="line one\r\nline two")
+        client.call("key", keys="F5")
+        client.title("Input verified")
+
+    def test_background_launch_after_removing_and_replacing_the_session_folder(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folder = tmp / "workspace"
+        folder.mkdir()
+        client = Client("alpha", cwd=folder)
+        self.addCleanup(client.close)
+        client.request("initialize")
+        folder.rmdir()
+        marker = tmp / "location"
+        client.call("launch", command=f"pwd > {shlex.quote(str(marker))}; xterm -title still-open -e sleep 25 &")
+        client.title("still-open")
+        self.assertEqual(marker.read_text().strip(), "/")
+        folder.mkdir()
+        client.call("launch", command=f"pwd > {shlex.quote(str(marker))}")
+        wait(lambda: marker.read_text().strip() == str(folder), "new launch did not see the replacement folder")
+        client.title("still-open")
+
     def start(self, name, url):
         client = Client(name)
         self.addCleanup(client.close)

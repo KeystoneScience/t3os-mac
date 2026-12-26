@@ -71,7 +71,13 @@ def main():
                   "-f", "mpegts", "pipe:1"], env)
     if args.action == "capture":
         command = ["/usr/bin/import", "-window", "root", "-strip", "-depth", "8", "png:-"]
-        return subprocess.run(command, timeout=15, env=env).returncode
+        result = subprocess.run(command, timeout=15, env=env, stdout=subprocess.PIPE)
+        if result.returncode:
+            return result.returncode
+        if dict(screens()).get(key) != active[key]:
+            parser.error("Screen closed or replaced. Take a new capture.")
+        sys.stdout.buffer.write(result.stdout)
+        return 0
     if args.action == "key":
         if not re.fullmatch(r"[A-Za-z0-9_+]{1,64}", args.keys):
             parser.error("Expected one key or chord")

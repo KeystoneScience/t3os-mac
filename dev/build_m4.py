@@ -20,7 +20,7 @@ FILES = (
     "dev/install_guest.py", "dev/guest_artifacts.py", "dev/guest-artifacts.json",
     "dev/playwright/package.json", "dev/playwright/package-lock.json",
     "dev/ubuntu_tools.py", "dev/ubuntu-tools.lock", "guest/bin/t3os-guest",
-    "guest/bin/t3os-workspace", "guest/bin/t3os-screen", "guest/lib/t3os/guest_browser.py",
+    "guest/bin/t3os-workspace", "guest/bin/t3os-screen", "guest/lib/t3os/guest_browser.py", "guest/lib/t3os/wait_button.py",
     "stick/root/etc/claude-code/managed-settings.json", "stick/root/etc/xdg/t3os",
     "stick/root/usr/local/bin/t3os", "stick/root/usr/local/bin/t3os-space",
     "stick/root/usr/local/lib/t3os/agent-shell.sh", "stick/root/usr/local/lib/t3os/desktop_mcp.py",

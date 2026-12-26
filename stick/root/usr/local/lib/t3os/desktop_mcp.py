@@ -139,6 +139,16 @@ def answers(path: str) -> bool:
     return True
 
 
+def working_directory() -> str:
+    try:
+        return os.getcwd()
+    except FileNotFoundError:
+        if not GUEST:
+            raise
+        path = os.readlink("/proc/self/cwd").removesuffix(" (deleted)")
+        return path if os.path.realpath(path) == path and os.path.isdir(path) else "/"
+
+
 def display() -> str:
     """This session's display. Creates its space on first use."""
     if SHARED_DISPLAY:
@@ -154,10 +164,10 @@ def display() -> str:
             finally:
                 drop()
         if "display" not in space:
-            with open(f"/proc/{os.getppid()}/comm") as f:
+            with open(f"/proc/{os.getppid()}/comm", errors="replace") as f:
                 agent = f.read().strip()
             space.update(daemon({"op": "create", "key": session["key"],
-                                 "label": f"{agent.capitalize()} · {os.path.basename(os.getcwd())}"}))
+                                 "label": f"{agent.capitalize()} · {os.path.basename(working_directory()) or '/'}"}))
             if old:
                 notices.append(f"Your old screen is gone. You now have a new empty screen, "
                                f"DISPLAY={space['display']}. Start your apps again on "
@@ -215,7 +225,7 @@ def spawn(args: list[str]) -> str:
     display()
     with lock:
         unit = f"t3os-space-{space['n']}-{uuid.uuid4().hex[:8]}.service"
-        daemon({"op": "run", "argv": args, "cwd": os.getcwd(), "unit": unit})
+        daemon({"op": "run", "argv": args, "cwd": working_directory(), "unit": unit})
     return unit
 
 
@@ -312,10 +322,11 @@ def screenshot():
     """Take a screenshot of the full screen (1440x900). Other tools use the
     pixel coordinates of this image. The bar at the bottom names the open
     windows. The one with a pink line gets the keys that you type."""
+    before = current() if GUEST else None
     image = Image(run("import", "-window", "root", "png:-"))
     if SHARED_DISPLAY:
         return image
-    d = display()
+    d = before["display"] if before else display()
     hint = ""
     try:
         if not app_windows(d, first_only=True):
@@ -323,6 +334,8 @@ def screenshot():
                     f"Check that the app started with DISPLAY={d}.")
     except Exception:  # the hint is optional; never fail the screenshot
         pass
+    if before and current() != before:
+        raise RuntimeError(told("Screen replaced during capture. Take a new screenshot."))
     note = told(hint).strip()
     return [image, note] if note else image
 
@@ -369,6 +382,15 @@ def type_keys(text: str, command, shared: bool) -> None:
             set_keys([""] * used, restore=True)
 
 
+def keycodes(args, command):
+    names = re.compile(r"\b(?:F[0-9]+|KP_(?:Add|Subtract|Multiply|Divide))\b")
+    if not any(map(names.search, args)):
+        return args
+    keymap = command("xmodmap", "-pke").decode()
+    codes = {name: code for code, name in re.findall(r"^keycode +(\d+) = ([^\s]+)", keymap, re.M)}
+    return tuple(names.sub(lambda m: codes.get(m[0], m[0]), arg) for arg in args)
+
+
 def send_input(action: str, *args: str, env: dict | None = None) -> str:
     from_cli = env is not None
     with input_lock, ExitStack() as stack:
@@ -395,7 +417,15 @@ def send_input(action: str, *args: str, env: dict | None = None) -> str:
         if action == "type":
             type_keys(args[0], command, shared=bool(SHARED_DISPLAY and not from_cli))
         else:
+            if (GUEST or from_cli) and action == "key":
+                args = keycodes(args, command)
             command("xdotool", action, *args)
+            if (GUEST or from_cli) and "click" in args and action == "mousemove" and args[-1] in BUTTONS.values():
+                helper = os.path.join(os.path.dirname(__file__), "wait_button.py")
+                try:
+                    command("python3", "-IB", helper, args[-1], timeout=15)
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("Click did not finish. Check focus before typing.") from None
     return told()
 
 
@@ -419,14 +449,19 @@ def move(x: int, y: int) -> str:
 @tool
 def drag(x1: int, y1: int, x2: int, y2: int) -> str:
     """Drag with the left button from (x1, y1) to (x2, y2)."""
+    step = 1 if x2 < 2 else -1
+    targets = (x2 + 2 * step, x2 + step, x2) if GUEST else (x2,)
+    moves = [part for x in targets for part in ("mousemove", str(x), str(y2), "sleep", "0.02")]
     return mouse(x1, y1, "mousedown", "1", "sleep", "0.02",
                  "mousemove", str((x1 + x2) // 2), str((y1 + y2) // 2), "sleep", "0.02",
-                 "mousemove", str(x2), str(y2), "sleep", "0.02", "mouseup", "1")
+                 *moves, "mouseup", "1")
 
 
 @tool
 def type_text(text: str) -> str:
-    """Type text into the window that has focus."""
+    """Type text into the focused window. In the guest, line breaks press Return and can submit forms."""
+    if GUEST:
+        text = text.replace("\r\n", "\n").replace("\n", "\r")
     return send_input("type", text)
 
 

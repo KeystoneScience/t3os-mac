@@ -52,7 +52,26 @@ class ScreenTests(unittest.TestCase):
                 self.command("text", self.key, text=text)
         self.run.assert_not_called()
         self.assertEqual(self.command("click", self.key, "1439", "899"), 0)
-        self.assertEqual(self.run.call_args.args[0], ("/usr/bin/xdotool", "mousemove", "1439", "899", "click", "1"))
+        click, wait = self.run.call_args_list
+        self.assertEqual(click.args[0], ("/usr/bin/xdotool", "mousemove", "1439", "899", "click", "1"))
+        self.assertEqual(Path(wait.args[0][-2]).name, "wait_button.py")
+        self.assertEqual(wait.args[0][-1], "1")
+        self.assertEqual(wait.kwargs["env"]["XAUTHORITY"], str(self.auth))
+
+    def test_capture_discards_pixels_when_the_screen_is_replaced(self):
+        self.run.return_value.stdout = b"image"
+        with patch.object(screen, "screens", side_effect=[[(self.key, self.auth)], []]), \
+                patch.object(sys, "stdout") as out, self.assertRaises(SystemExit):
+            out.isatty.return_value = False
+            self.command("capture", self.key)
+        out.buffer.write.assert_not_called()
+        self.assertIn("closed or replaced", self.errors.getvalue())
+
+    def test_function_keys_keep_explicit_modifiers_only(self):
+        self.run.return_value.stdout = b"keycode 67 = F1 F1 F1 F1\nkeycode 86 = KP_Add KP_Add\n"
+        for chord, expected in (("F1", "67"), ("ctrl+F1", "ctrl+67"), ("KP_Add", "86"), ("F12", "F12")):
+            self.assertEqual(self.command("key", self.key, chord), 0)
+            self.assertEqual(self.run.call_args.args[0][-1], expected)
 
     def test_printable_text_borrows_keys_only_on_the_selected_screen(self):
         self.run.return_value.stdout = b"keycode 8 =\nkeycode 38 = a A\n"

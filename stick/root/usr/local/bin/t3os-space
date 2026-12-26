@@ -68,6 +68,8 @@ def in_space(n: int, *argv: str, cwd: str | None = None, unit: str | None = None
     options = []
     if GUEST:
         options = ["-E", f"XAUTHORITY={SPACES.auth_paths[n]}", "-E", "GDK_BACKEND=x11", "-p", "TimeoutStopSec=4s", "-p", "LimitNOFILE=65536"]
+        if unit:
+            options.extend(["-p", "ExitType=cgroup"])
         server = f"{slice_name(n)[:-6]}x.service"
         if argv[0] == "Xvfb" and unit is None:
             unit = server
@@ -532,9 +534,16 @@ def main() -> None:
     elif cmd == "hold":
         with connect() as conn:
             reply = request(conn, {"op": "create", "label": "manual test"})
+            if "error" in reply:
+                sys.exit(reply["error"])
             reply.pop("authority", None)
             print(reply)
-            input("Holding the space. Press Enter or Ctrl+C to destroy it. ")
+            try:
+                input("Holding the space. Press Enter or Ctrl+C to destroy it. ")
+            except EOFError:
+                sys.exit("t3os-space hold: standard input closed")
+            except KeyboardInterrupt:
+                sys.exit(130)
     else:
         print(__doc__.split("\n\n")[-1], file=sys.stderr)
         sys.exit(2)

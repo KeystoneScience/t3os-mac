@@ -153,6 +153,34 @@ class DesktopMcpTests(unittest.TestCase):
             self.assertEqual(server.key("ctrl+a BackSpace"), "ok")
             self.assertEqual(list(run.call_args.args[0][1:]), ["key", "--", "ctrl+a", "BackSpace"])
 
+    def test_guest_screenshot_rejects_reused_display_with_a_different_connection(self):
+        server = load_server(T3OS_GUEST_ROOT="/app", T3OS_SPACES="/runtime")
+        original = {"conn": object(), "display": ":101"}
+        new = {"conn": object(), "display": ":101"}
+        with mock.patch.object(server, "run", return_value=b"pixels"), \
+                mock.patch.object(server, "app_windows", return_value=["demo"]), \
+                mock.patch.object(server, "current", side_effect=[original, new, new, new]):
+            with self.assertRaisesRegex(RuntimeError, "replaced"):
+                server.screenshot()
+            self.assertEqual(server.screenshot().data, b"pixels")
+
+    def test_guest_drag_at_both_edges_finishes_inside_the_target(self):
+        server = load_server(T3OS_GUEST_ROOT="/app", T3OS_SPACES="/runtime")
+        with mock.patch.object(server, "mouse") as mouse:
+            for x in (0, 1, 2, 1439):
+                server.drag(4, 10, x, 100)
+                args = mouse.call_args.args
+                moves = [(int(args[i+1]), int(args[i+2])) for i, op in enumerate(args) if op == "mousemove"]
+                self.assertEqual(moves[-1], (x, 100))
+                self.assertTrue(all(0 <= col < 1440 and y == 100 for col, y in moves[-3:]))
+                self.assertEqual(len(set(moves[-3:])), 3)
+
+    def test_guest_multiline_text_sends_one_return_per_line_break(self):
+        server = load_server(T3OS_GUEST_ROOT="/app", T3OS_SPACES="/runtime")
+        with mock.patch.object(server, "send_input") as send:
+            server.type_text("one\r\ntwo\n\nend")
+            send.assert_called_once_with("type", "one\rtwo\r\rend")
+
     def test_private_text_uses_only_spare_keys_and_restores_them(self):
         server = load_server()
         server.display = lambda: ":101"
