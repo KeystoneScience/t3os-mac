@@ -100,6 +100,12 @@ class TesterReportTests(unittest.TestCase):
             data = report.inspect(self.base, True)
             self.assertEqual(data["reason"], "apt-resolution")
             self.assertNotIn("private-name", json.dumps(data))
+            for stdout, stderr in (("The following packages will be REMOVED:\n  private-name", ""),
+                                   ("", "E: Packages need to be removed but remove is disabled.")):
+                run.side_effect = subprocess.CalledProcessError(100, ["apt-get"], output=stdout, stderr=stderr)
+                data = report.inspect(self.base, True)
+                self.assertEqual(data["reason"], "removal-or-downgrade")
+                self.assertNotIn("private-name", json.dumps(data))
 
 
 if __name__ == "__main__":

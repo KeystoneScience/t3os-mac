@@ -34,7 +34,7 @@ If `install-plan` is blocked, review the reason with the owner.
 | Reason | What to check |
 | --- | --- |
 | `apt-resolution` | A fresh system may lack current local package lists. The owner can review the indexes before another check. |
-| `candidate-not-selected` | Check whether the package or a newer version is already installed. |
+| `candidate-not-selected` | Check whether the same package is already installed. |
 | `protected-change`, `removal-or-downgrade` | Stop. The plan would change protected packages, remove software or downgrade it. |
 | `incomplete-plan`, `package-architecture`, `package-check` | Stop. The checker could not confirm a safe ARM64 package plan. |
 

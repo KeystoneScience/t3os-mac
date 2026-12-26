@@ -370,13 +370,32 @@ class GuestDriverTests(unittest.TestCase):
 
     def test_existing_guest_never_starts_or_reinstalls(self):
         self.preflight.return_value = "existing"
-        self.driver.bootstrap()
+        with self.assertRaisesRegex(SystemExit, "No verification"):
+            self.driver.bootstrap()
         self.health.assert_called_once()
         self.lima.assert_not_called()
         self.provision.assert_not_called()
         self.run.assert_not_called()
         self.assertFalse(self.driver.state.exists())
         self.assertIn("left stopped", self.stdout.getvalue())
+
+    def test_stopped_incomplete_setup_needs_setup_before_verification(self):
+        self.preflight.return_value = "existing"
+        self.driver.state.mkdir()
+        host.save_result(self.driver.receipts["create"], COMMIT, "passed")
+        for result in (None, "incomplete", "failed"):
+            if result:
+                host.save_result(self.driver.receipts["setup"], COMMIT, result)
+            with self.assertRaisesRegex(SystemExit, "dev/guest setup"):
+                self.driver.bootstrap()
+        host.save_result(self.driver.receipts["setup"], COMMIT, "passed")
+        host.save_result(self.driver.verified, COMMIT, "failed")
+        with self.assertRaisesRegex(SystemExit, "dev/guest verify"):
+            self.driver.bootstrap()
+        host.save_result(self.driver.verified, COMMIT, "passed")
+        self.driver.bootstrap()
+        self.lima.assert_not_called()
+        self.run.assert_not_called()
 
     def test_incomplete_setup_never_prompts_for_a_reinstall_on_resume(self):
         self.preflight.return_value = "existing"

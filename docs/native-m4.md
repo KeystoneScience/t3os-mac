@@ -67,7 +67,8 @@ Keep the results of these tests separate from evidence collected on hardware.
 The VM uses 4 KiB pages and software graphics. Its package tests use the
 VM's system libraries. `m4-audit` separately checks the image's library
 names, version definitions and 16 KiB load layouts against the pinned
-tools. It reads files without loading them. APT simulation covers package
+tools. It reads files without loading them. Libraries that applications
+open by name at runtime need a separate live test. APT simulation covers package
 selection only. Physical drivers, first boot, login and model inference
 are outside these tests.
 

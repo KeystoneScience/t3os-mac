@@ -94,7 +94,11 @@ def check_install(path, digest):
     try:
         result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=90,
                                 env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
-    except subprocess.CalledProcessError:
+    except subprocess.CalledProcessError as error:
+        output = (error.stdout or "") + "\n" + (error.stderr or "")
+        if any(mark in output for mark in ("will be REMOVED:", "need to be removed but remove is disabled",
+                                           "DOWNGRADED", "\nRemv ", "\nPurg ")):
+            raise PlanError("removal-or-downgrade", "APT refused a removal or downgrade") from None
         raise PlanError("apt-resolution", "APT could not resolve the package plan. Check the local indexes.") from None
     changes = validate_plan(result.stdout)
     if NATIVE_NAME not in changes:

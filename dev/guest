@@ -527,8 +527,14 @@ def bootstrap():
             sys.exit("The installed revision has no passing verification. Review dev/guest report and run dev/guest verify.")
         if result == "Stopped":
             print("VM left stopped. Use dev/guest start and dev/guest health to inspect it.")
+            setup = guest_host.result(receipts["setup"])
+            creation = guest_host.result(receipts["create"])
+            if (setup and setup[2] != "passed") or (creation and not setup):
+                sys.exit("Initial setup did not finish. Check the existing VM before running dev/guest setup.")
             record = guest_host.result(verified)
-            if record and record[2] != "passed":
+            if not record:
+                sys.exit("No verification recorded. Check the installed revision before running dev/guest verify.")
+            if record[2] != "passed":
                 sys.exit("Last verification did not pass. Review dev/guest report before running dev/guest verify.")
         elif result == "ready":
             print("Resume with dev/guest shell. To update reviewed source, use dev/guest sync.")

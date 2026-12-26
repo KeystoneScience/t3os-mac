@@ -49,8 +49,8 @@ SHA256SUMS and review the manifest before updating its hash.
   failure. Once resolved, run `dev/guest setup` in the same VM.
 - If verification failed, review the failing step and run `dev/guest verify`
   on the installed revision. Do not reinstall the guest to rerun a test.
-- If the checkout changed the expected manifest or Lima version, use the
-  original reviewed checkout to pause the guest. Review the new pins before
+- If the checkout changed the expected manifest or Lima version, check out
+  the original reviewed commit in the lead checkout to pause the guest. Review the new pins before
   migrating. Never overwrite a VM configuration or executable to pass a check.
 
 ## Resume
