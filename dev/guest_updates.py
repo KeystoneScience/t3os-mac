@@ -19,6 +19,8 @@ AURORA_KEY = ("https://raw.githubusercontent.com/aurora-silicon/ubuntu-aurora/"
               "be0bc74335c507b8a77993522deab16abe7d7a4a/packages/aurora-archive-keyring/keys/aurora-ubuntu-archive.asc")
 GITHUB = "https://api.github.com/repos/"
 NPM = "https://registry.npmjs.org/"
+GOOGLE_KEY = "https://dl.google.com/linux/linux_signing_key.pub"
+CHROME = Path(__file__).with_name("chrome-arm64.lock")
 
 
 def metadata(url):
@@ -38,7 +40,8 @@ def check_github(pin):
         raise ValueError("Unexpected GitHub download location")
     url = GITHUB + match[1] + "/releases/"
     data = metadata(url + "latest")
-    latest = version(data["tag_name"].removeprefix("v"))
+    tag = data["tag_name"]
+    latest = version(tag.removeprefix("v") if isinstance(tag, str) else tag)
     if latest != pin["version"]:
         data = metadata(url + "tags/" + match[2])
     if data["tag_name"] != match[2] or data["draft"] or data["prerelease"]:
@@ -82,24 +85,48 @@ def publishers():
     return result
 
 
-def check_packages(work, arch):
-    stage = work / arch
+def check_chrome(query):
+    pinned, size, digest = CHROME.read_text().split()
+    version_pattern = r"[0-9]+(?:\.[0-9]+){3}-[0-9]+"
+    if (not re.fullmatch(version_pattern, pinned) or not 0 < int(size) <= 256 * 2**20
+            or not re.fullmatch("[0-9a-f]{64}", digest)):
+        raise ValueError("Invalid Chrome pin")
+    record = query("apt-cache", "--no-all-versions", "show", "google-chrome-stable:arm64")
+    fields = dict(line.split(": ", 1) for line in record.splitlines() if line[:1].isalpha() and ": " in line)
+    latest = fields["Version"]
+    if (not re.fullmatch(version_pattern, latest) or fields["Package"] != "google-chrome-stable"
+            or fields["Architecture"] != "arm64" or not 0 < int(fields["Size"]) <= 256 * 2**20
+            or fields["Filename"] != f"pool/main/g/google-chrome-stable/google-chrome-stable_{latest}_arm64.deb"
+            or not re.fullmatch("[0-9a-f]{64}", fields["SHA256"])):
+        raise ValueError("Unexpected Chrome package record")
+    if latest == pinned and (fields["SHA256"] != digest or fields["Size"] != size):
+        raise ValueError("Chrome release size or digest changed")
+    return {"pinned": pinned, "published": latest, "matches": latest == pinned}
+
+
+def check_packages(work, arch, channel="platform"):
+    names = m4_apt.index_sources(arch, channel)
+    stage = work / (arch + "-" + channel)
     base = stage / "apt"
     sources = stage / "etc/apt/sources.list.d"
     keys = stage / "usr/share/keyrings"
     for folder in (sources, keys, stage / "etc/apt/preferences.d", stage / "var/lib/dpkg"):
         folder.mkdir(parents=True)
     (stage / "var/lib/dpkg/status").touch()
-    for name in (("ubuntu", "aurora") if arch == "arm64" else ("ubuntu",)):
+    for name in names:
         (sources / f"{name}.sources").write_text(m4_apt.source_definition(name, arch))
         path = keys / m4_apt.KEYRINGS[name][0]
         if name == "ubuntu":
             shutil.copyfile(Path("/usr/share/keyrings") / path.name, path)
+        elif name == "chrome":
+            path.write_bytes(m4_release.read_small(None, GOOGLE_KEY, 65536))
         else:
             armor = m4_release.read_small(None, AURORA_KEY, 4096)
             body = b"".join(line for line in armor.splitlines() if line and not line.startswith((b"-", b"=")))
             path.write_bytes(base64.b64decode(body, validate=True))
-    query = m4_apt.signed_index(stage, base, arch=arch)
+    query = m4_apt.signed_index(stage, base, arch=arch, channel=channel)
+    if channel == "chrome":
+        return check_chrome(query)
     pins = ubuntu_tools.plan(arch)
     records = query("apt-cache", "--no-all-versions", "show", *(f"{name}:{arch}" for name in pins))
     ubuntu_tools.check_index(arch, pins, records)
@@ -123,6 +150,8 @@ def main():
             if result:
                 print(json.dumps(result, sort_keys=True), flush=True)
     releases = publishers()
+    with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
+        releases["google-chrome-stable"] = check_packages(Path(tmp), "arm64", "chrome")
     print(json.dumps(releases, sort_keys=True))
     print("Publisher metadata checked. No package installed or pin changed.")
 

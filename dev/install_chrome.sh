@@ -10,8 +10,9 @@ systemd-detect-virt --vm --quiet || fail "expected a disposable VM"
 source "$(dirname "$0")/chrome-package.sh"
 base=$HOME/.local/share/t3os-guest
 [[ -x $base/current/bin/t3os-guest && $(realpath "$base") == "$base" ]] || fail "run dev/guest setup first"
-version=159.0.8154.112-1
-digest=532edb79c34742f2c1a474581ac519c0bcb9fa0a9428e69aa581334e52646d5b
+read -r version bytes digest <"$(dirname "$0")/chrome-arm64.lock"
+[[ $version =~ ^[0-9]+(\.[0-9]+){3}-[0-9]+$ && $bytes =~ ^[1-9][0-9]{0,8}$ &&
+   $bytes -le 268435456 && $digest =~ ^[a-f0-9]{64}$ ]] || fail "invalid Chrome pin"
 url="https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_${version}_arm64.deb"
 chrome=/opt/google/chrome
 [[ ! -L /opt/google && ! -L $chrome ]] || fail "refusing redirected browser directory"
@@ -52,9 +53,9 @@ test -x "$target/node_modules/.bin/playwright"
 if [[ $old != "$digest" ]]; then
   archive=${1:-$temp/chrome.deb}
   if [[ $# == 0 ]]; then
-    curl --proto '=https' --proto-redir '=https' -fsSL --max-time 240 --max-filesize 141972020 -o "$archive" "$url"
+    curl --proto '=https' --proto-redir '=https' -fsSL --max-time 240 --max-filesize "$bytes" -o "$archive" "$url"
   fi
-  check_archive "$archive" 141972020 "$digest" || fail "unexpected Chrome package size or checksum"
+  check_archive "$archive" "$bytes" "$digest" || fail "unexpected Chrome package size or checksum"
   sudo -n /bin/bash -euo pipefail -c "$(declare -f chrome_digest activate_chrome)"'
 
     check_version() {

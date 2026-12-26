@@ -71,6 +71,35 @@ class UpdateTests(unittest.TestCase):
                 updates.check_packages(Path(tmp), "arm64")
             inspect.assert_not_called()
 
+    def test_chrome_checks_the_signed_stable_record_without_updating_the_lock(self):
+        original = updates.CHROME.read_bytes()
+        pinned, size, digest = original.decode().split()
+        record = (f"Package: google-chrome-stable\nArchitecture: arm64\nVersion: {pinned}\n"
+                  f"Filename: pool/main/g/google-chrome-stable/google-chrome-stable_{pinned}_arm64.deb\n"
+                  f"Size: {size}\nSHA256: {digest}\n")
+        self.assertEqual(updates.check_chrome(lambda *args: record),
+                         {"pinned": pinned, "published": pinned, "matches": True})
+        newer = record.replace(pinned, "999.0.0.1-1").replace(digest, "f" * 64)
+        self.assertFalse(updates.check_chrome(lambda *args: newer)["matches"])
+        for value in (record.replace(size, "1"), record.replace(digest, "f" * 64),
+                      record.replace("arm64", "amd64"), record.replace("stable", "beta")):
+            with self.assertRaises(ValueError):
+                updates.check_chrome(lambda *args: value)
+        self.assertEqual(updates.CHROME.read_bytes(), original)
+
+    def test_chrome_is_separate_from_platform_repositories(self):
+        apt = updates.m4_apt
+        self.assertNotIn("chrome", apt.index_sources("arm64", "platform"))
+        self.assertEqual(apt.index_sources("arm64", "chrome"), ("chrome",))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(updates.m4_release, "read_small", return_value=b"bad"):
+            work = Path(tmp).resolve()
+            with self.assertRaises(ValueError):
+                updates.check_packages(work, "amd64", "chrome")
+            self.assertFalse(list(work.iterdir()))
+            with patch.object(apt.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "chrome keyring"):
+                updates.check_packages(work, "arm64", "chrome")
+            run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

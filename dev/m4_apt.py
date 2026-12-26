@@ -11,11 +11,23 @@ import m4_platform
 
 SOURCES = {"ubuntu": "https://ports.ubuntu.com/ubuntu-ports", "aurora": "https://aurorasilicon.org/ubuntu-aurora/testing"}
 KEYRINGS = {"ubuntu": ("ubuntu-archive-keyring.gpg", "80a36b0a6de2f69f49d2df75ef473ccde121e9e190b9ea01d20a4f63778d5c31"),
+            "chrome": ("google.asc", "54dea5f6c2a26091578cf52a999cebc6b64df478d37ad4dce96376b711e3b27c"),
             "aurora": ("aurora-archive-keyring.gpg", "ac71f17a2804926c1eb72a64ce000b24121c4804ce6c4954a21ade3d93bb71a3")}
 
 
+def index_sources(arch, channel):
+    if arch == "arm64" and channel == "chrome":
+        return ("chrome",)
+    if arch in ("arm64", "amd64") and channel == "platform":
+        return tuple(SOURCES) if arch == "arm64" else ("ubuntu",)
+    raise ValueError("Unsupported package index")
+
+
 def source_definition(name, arch):
-    if arch not in ("arm64", "amd64") or (arch == "amd64" and name != "ubuntu"):
+    if name == "chrome" and arch == "arm64":
+        return ("Types: deb\nURIs: https://dl.google.com/linux/chrome/deb\nSuites: stable\nComponents: main\n"
+                f"Signed-By: /usr/share/keyrings/{KEYRINGS[name][0]}")
+    if name not in index_sources(arch, "platform"):
         raise ValueError("Unsupported package index")
     url = SOURCES[name] if arch == "arm64" else "https://archive.ubuntu.com/ubuntu"
     suites, components = (("resolute resolute-updates resolute-security", "main restricted universe")
@@ -24,14 +36,13 @@ def source_definition(name, arch):
             f"Signed-By: /usr/share/keyrings/{KEYRINGS[name][0]}")
 
 
-def isolated_apt(stage, base, *, arch="arm64"):
-    if arch not in ("arm64", "amd64"):
-        raise ValueError("Unsupported package index")
+def isolated_apt(stage, base, *, arch="arm64", channel="platform"):
+    sources = index_sources(arch, channel)
     if not all(re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(p)) and p.resolve() == p for p in (stage, base)):
         raise ValueError("Expected direct private staging paths")
     for subdir in ("state/lists/partial", "cache/archives/partial", "empty", "providers", "log"):
         (base / subdir).mkdir(parents=True)
-    for name in (SOURCES if arch == "arm64" else ("ubuntu",)):
+    for name in sources:
         key, digest = KEYRINGS[name]
         keyring = stage / "usr/share/keyrings" / key
         if hashlib.sha256(keyring.read_bytes()).hexdigest() != digest:
@@ -143,10 +154,10 @@ def inspect_update(base, query, kernel):
             "generated_boot_files": "not checked", "installed": False}
 
 
-def signed_index(stage, base, *, arch="arm64"):
+def signed_index(stage, base, *, arch="arm64", channel="platform"):
     if os.geteuid() == 0:
         raise ValueError("Use an ordinary account to query the indexes")
-    env = isolated_apt(stage, base, arch=arch)
+    env = isolated_apt(stage, base, arch=arch, channel=channel)
 
     def query(*args):
         return subprocess.run(args, cwd=base, env=env, stdin=subprocess.DEVNULL, capture_output=True,
