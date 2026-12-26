@@ -12,6 +12,13 @@ if (( $# )); then
   [[ $# == 1 && $1 =~ ^[0-9a-f]{40}$ ]] || exit 2
   git cat-file -e "$1^{commit}"
   tree=("$1")
+  local_state=$(git ls-tree --name-only "$1" -- .local TRIP-HANDOFF.md)
+else
+  local_state=$(git ls-files -- .local TRIP-HANDOFF.md)
+fi
+if [[ -n $local_state ]]; then
+  echo 'private-check: local project state must stay out of Git' >&2
+  exit 1
 fi
 found=0
 check() { # check <kind> <git grep flags and pattern...>
