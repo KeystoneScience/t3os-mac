@@ -58,11 +58,11 @@ class Page(BaseHTTPRequestHandler):
         self.wfile.write(page.encode())
 
 
-def wait(check, error):
-    deadline = time.monotonic() + 15
+def wait(check, error, timeout=15):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if check():
-            return
+        if result := check():
+            return result
         time.sleep(0.1)
     raise AssertionError(error)
 
@@ -121,7 +121,8 @@ class DesktopTests(unittest.TestCase):
         info = client.call("screen_info")["text"]
         display = Path(os.environ["T3OS_SPACES"], "by-key", name).read_text().strip()
         self.assertIn("DISPLAY=" + display + ".", info)
-        shell = subprocess.check_output(["bash", "-ec", 'xdpyinfo >/dev/null; echo "$DISPLAY"'],
+        check = """xdpyinfo >/dev/null; echo "$DISPLAY"; env -u DISPLAY bash -ec 'test -z "${DISPLAY-}${XAUTHORITY-}"'"""
+        shell = subprocess.check_output(["bash", "-ec", check],
                                         env={**os.environ, **client.identity}, text=True, timeout=5)
         self.assertEqual(shell.strip(), display)
         response = client.call("open_url", url=f"{url}/{name}")
@@ -130,7 +131,7 @@ class DesktopTests(unittest.TestCase):
         client.title(f"Ready {name}")
         return client, display
 
-    def interact(self, client, other):
+    def interact(self, client, other, screen_id=None):
         name = client.name
         image = client.screenshot()
         self.assertEqual(image.size, (1440, 900))
@@ -141,8 +142,19 @@ class DesktopTests(unittest.TestCase):
         y, x = divmod(offset // 3, image.width)
         client.call("click", x=x + 20, y=y + 16)
         client.title(f"Editing {name}")
-        client.call("type_text", text=PHRASES[name])
+
+        def keymap():
+            return subprocess.check_output(["bash", "-ec", "exec xmodmap -pke"],
+                                           env={**os.environ, **client.identity}, timeout=3)
+
+        original = keymap()
+        if screen_id:
+            subprocess.run([f"{ROOT}/bin/t3os-screen", "text", screen_id], input=PHRASES[name],
+                           text=True, timeout=5, check=True)
+        else:
+            client.call("type_text", text=PHRASES[name])
         client.title(f"Verified {name}")
+        self.assertEqual(keymap(), original)
 
         def painted():
             result = client.screenshot()
@@ -152,6 +164,35 @@ class DesktopTests(unittest.TestCase):
             return True
 
         wait(painted, "browser did not paint the verified state")
+
+    def test_decorated_terminal_matches_its_pixels_and_moves_by_the_title_bar(self):
+        client = Client("alpha")
+        self.addCleanup(client.close)
+        client.call("screen_info")
+        display = Path(os.environ["T3OS_SPACES"], "by-key/alpha").read_text().strip()
+        client.call("launch", command="exec xterm -fa 'DejaVu Sans Mono' -geometry 42x10+180+200 "
+                    "-title drag-test -bg '#24578a' -b 0 -bw 0 -e sleep 20")
+        color = (36, 87, 138)
+
+        def bounds():
+            for row in client.call("windows")["text"].splitlines():
+                if row.endswith(" drag-test"):
+                    x, y, w, h = map(int, row.split()[1:5])
+                    image = client.screenshot()
+                    if (image.getpixel((x + w // 2, y)) == image.getpixel((x, y + h // 2)) == color
+                            and image.getpixel((x + w - 1, y + h - 1)) == color
+                            and image.getpixel((x + w // 2, y - 1)) != color):
+                        return x, y, w, h
+
+        x, y, width, height = wait(bounds, "terminal bounds did not match the screenshot", timeout=5)
+        with self.assertRaisesRegex(AssertionError, "No such key name"):
+            client.call("key", keys="T3OSInvalidKey")
+        mid = x + width // 2
+        client.call("drag", x1=mid, y1=y - 10, x2=mid + 100, y2=y + 50)
+        wait(lambda: (moved := bounds()) and moved[0] > x and moved[1] > y and moved[2:] == (width, height),
+             "terminal did not move with its title bar", timeout=5)
+        client.close()
+        self.closed("alpha", display)
 
     def test_killed_controller_releases_its_display_only(self):
         client = Client("bravo")
@@ -249,7 +290,9 @@ class DesktopTests(unittest.TestCase):
                                  env={**os.environ, **alpha.identity}, capture_output=True, timeout=5)
         self.assertNotEqual(private.returncode, 0, "a different session accepted Alpha's X cookie")
         self.interact(alpha, "bravo")
-        self.interact(bravo, "alpha")
+        ids = subprocess.check_output([f"{ROOT}/bin/t3os-screen", "list"], text=True, timeout=3)
+        target, = (key for key in ids.splitlines() if key.startswith(second[1:] + "-"))
+        self.interact(bravo, "alpha", screen_id=target)
         sockets = subprocess.check_output(["ss", "-Hltnp"], text=True)
         self.assertFalse("Xvfb" in sockets or "Xtigervnc" in sockets)
         app = subprocess.Popen(["bash", "-ec", "xdpyinfo >/dev/null; echo active; exec sleep 30"],

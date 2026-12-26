@@ -27,7 +27,7 @@ fi
 if [[ $_t3os_key =~ ^[a-zA-Z0-9-]{1,64}$ ]]; then
   # Older T3 servers can still pass the shared viewer's DISPLAY to agents.
   # Keep explicit displays such as SSH forwarding and xvfb-run.
-  if [[ -n ${T3OS_DISPLAY:-} ]]; then
+  if [[ -z ${T3OS_GUEST_ROOT:-} && -n ${T3OS_DISPLAY:-} ]]; then
     export DISPLAY="$T3OS_DISPLAY"
   elif [[ ${DISPLAY:-} == :99 ]]; then
     unset DISPLAY
@@ -38,12 +38,22 @@ if [[ $_t3os_key =~ ^[a-zA-Z0-9-]{1,64}$ ]]; then
       unset XAUTHORITY T3OS_SCREEN
     fi
   fi
-  if [[ -z ${DISPLAY:-} && -r $_t3os_dir/by-key/$_t3os_key ]] &&
-    read -r _t3os_display <"$_t3os_dir/by-key/$_t3os_key" &&
+  if [[ -n ${T3OS_GUEST_ROOT:-} && -z ${DISPLAY:-} && -n ${T3OS_SCREEN:-} ]]; then
+    unset XAUTHORITY
+  fi
+  _t3os_mapping=$_t3os_dir/by-key/$_t3os_key
+  if [[ -z ${DISPLAY:-} && -O $_t3os_dir && ! -L $_t3os_dir && ! -L $_t3os_dir/by-key &&
+    -f $_t3os_mapping && ! -L $_t3os_mapping && -r $_t3os_mapping ]] &&
+    read -r _t3os_display <"$_t3os_mapping" &&
+    [[ ${T3OS_SCREEN:-} != "$_t3os_key $_t3os_display" ]] &&
     [[ $_t3os_display =~ ^:1[0-9][0-9]$ && -S /tmp/.X11-unix/X${_t3os_display#:} ]]; then
     export DISPLAY="$_t3os_display" T3OS_SCREEN="$_t3os_key $_t3os_display"
     if [[ -n ${T3OS_GUEST_ROOT:-} ]]; then
-      if read -r _t3os_auth <"$_t3os_dir/auth-$((10#${DISPLAY#:} - 100))"; then
+      _t3os_record=$_t3os_dir/auth-$((10#${DISPLAY#:} - 100))
+      if [[ -f $_t3os_record && ! -L $_t3os_record && -r $_t3os_record ]] &&
+        read -r _t3os_auth <"$_t3os_record" &&
+        [[ ${_t3os_auth%/*} == "$_t3os_dir" && -f $_t3os_auth && -r $_t3os_auth &&
+          -O $_t3os_auth && ! -L $_t3os_auth ]]; then
         export XAUTHORITY="$_t3os_auth"
       else
         unset DISPLAY T3OS_SCREEN XAUTHORITY
@@ -51,4 +61,4 @@ if [[ $_t3os_key =~ ^[a-zA-Z0-9-]{1,64}$ ]]; then
     fi
   fi
 fi
-unset _t3os_key _t3os_display _t3os_dir _t3os_auth
+unset _t3os_key _t3os_display _t3os_dir _t3os_mapping _t3os_auth _t3os_record
