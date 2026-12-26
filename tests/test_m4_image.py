@@ -69,6 +69,19 @@ class ImageTests(unittest.TestCase):
                 image.save(work, "demo", b"no")
             self.assertEqual((work / "demo").read_bytes(), b"keep")
 
+    def test_library_links_can_only_name_the_same_versioned_library(self):
+        entry = SimpleNamespace(is_symlink=lambda: True, link="libstdc++.so.6.0.35")
+        tree = SimpleNamespace(get=lambda path: entry)
+        with patch.object(image, "copy_root") as copy:
+            stage = Path("/staging")
+            result = image.stage_library(tree, stage, "libstdc++.so.6")
+            self.assertEqual(result, stage / "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.35")
+            for link in ("../libstdc++.so.6.0.35", "/outside", "libstdc++.so.7.1", "libc.so.6"):
+                entry.link = link
+                with self.assertRaisesRegex(ValueError, "library target"):
+                    image.stage_library(tree, stage, "libstdc++.so.6")
+            copy.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@ import zipfile
 
 import build_m4
 import guest_artifacts
+import m4_abi
 import m4_apt
 import m4_boot as boot
 import m4_platform
@@ -171,7 +172,19 @@ def read_boot(image, directory):
     return kernel, identifier
 
 
-def inspect(package, work):
+def stage_library(tree, stage, name):
+    path = m4_abi.LIBDIR / name
+    node = tree.get(str(path))
+    if node.is_symlink():
+        target = node.link
+        boot.require(re.fullmatch(re.escape(name) + r"(?:\.[0-9]+)+", target),
+                     f"Unexpected library target for {name}")
+        path = path.with_name(target)
+    copy_root(tree, stage, str(path))
+    return stage / path
+
+
+def inspect(package, work, needs=None):
     from dissect.btrfs import Btrfs
     stage = work / "stage"
     for member in (release.STAGE1, release.MACHO, release.STAGE2, release.CONFINED,
@@ -193,6 +206,8 @@ def inspect(package, work):
         policies = apt_preferences(tree)
         for path in (*ROOT_FILES, *policies):
             copy_root(tree, stage, path)
+        if needs:
+            m4_abi.verify_system(needs, lambda name: stage_library(tree, stage, name))
         for name in ("dtb-abi", "dtb/apple/t8132-j773g.dtb", "modules.dep"):
             copy_root(tree, stage, f"usr/lib/modules/{kernel}/{name}")
         _, suffix = boot.kernel_release(stage)
@@ -222,6 +237,7 @@ def main():
     parser.add_argument("--download", action="store_true", help="download the reviewed ZIP in the VM for this audit")
     parser.add_argument("--simulate", action="store_true", help="query signed package indexes and simulate the T3 install")
     parser.add_argument("--update", action="store_true", help="also inspect the feed's prebuilt kernel without installing")
+    parser.add_argument("--check-tools", action="store_true", help="compare verified runtime requirements with image libraries")
     parser.add_argument("payload", type=Path, nargs="?")
     args = parser.parse_args()
     if args.download == bool(args.payload):
@@ -233,12 +249,18 @@ def main():
     signal.signal(signal.SIGTERM, guest_artifacts.interrupted)
     signal.signal(signal.SIGHUP, guest_artifacts.interrupted)
     os.umask(0o077)
+    needs = None
+    if args.check_tools:
+        store = guest_artifacts.ROOT
+        needs, libraries = m4_abi.inspect(store, store.parent / "state")
     model, row = release.release_data(args)
     with tempfile.TemporaryDirectory(prefix=".audit-", dir=Path.home()) as tmp:
         work = Path(tmp)
         path = download_image(work, model) if args.download else args.payload
         with release.verified_zip(path, model, row) as package:
-            report = inspect(package, work)
+            report = inspect(package, work, needs)
+            if args.check_tools:
+                report["libraries"] = libraries
         if args.download:
             path.unlink()
         if args.simulate:

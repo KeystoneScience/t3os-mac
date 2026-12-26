@@ -388,7 +388,7 @@ def project_step(action, commit):
             timeout 120 python3 -m pip --isolated --disable-pip-version-check install --quiet --no-deps \
                 --require-hashes --only-binary :all: --platform any --no-compile --no-cache-dir \
                 --target "$work/readers" -r dev/m4-image-requirements.txt
-            PYTHONPATH="$work/readers" timeout 1800 python3 -B dev/m4_image.py --fetch --download --simulate --update
+            PYTHONPATH="$work/readers" timeout 1800 python3 -B dev/m4_image.py --fetch --download --simulate --update --check-tools
         """, 1960)
     if action == "verify":
         steps = ["smoke", "verify-tools", "stack-test", "desktop-test"]
