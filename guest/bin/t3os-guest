@@ -69,7 +69,9 @@ def run_command(argv):
             "-p", "TimeoutStopSec=5s", "--", *argv]
     process = subprocess.Popen(argv, start_new_session=not interactive)
     try:
-        return process.wait()
+        while True:
+            with suppress(subprocess.TimeoutExpired):
+                return process.wait(timeout=1)
     finally:
         if process.returncode is None:
             send = os.kill if interactive else os.killpg

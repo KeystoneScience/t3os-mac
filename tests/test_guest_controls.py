@@ -170,6 +170,27 @@ class ControllerTests(unittest.TestCase):
         controller.terminate(signal.SIGHUP, None)
         controller.terminate(signal.SIGTERM, None)
 
+    def test_long_command_rechecks_pending_signals_and_keeps_its_exit_code(self):
+        os.environ["T3OS_SPACES"] = str(self.base)
+        process = subprocess.Popen.return_value
+        process.wait.side_effect = [subprocess.TimeoutExpired("fixture", 1), 17]
+        process.returncode = 17
+        self.assertEqual(controller.run_command(["fixture"]), 17)
+        self.assertEqual(process.wait.call_count, 2)
+        for call in process.wait.call_args_list:
+            self.assertLessEqual(call.kwargs["timeout"], 1)
+
+    def test_interruption_after_a_wait_expiry_signals_only_the_command_group(self):
+        os.environ["T3OS_SPACES"] = str(self.base)
+        process = subprocess.Popen.return_value
+        process.returncode = None
+        process.wait.side_effect = [subprocess.TimeoutExpired("fixture", 1), SystemExit(143), -15]
+        with patch.object(sys.stdin, "isatty", return_value=False), patch.object(os, "killpg") as kill, \
+                self.assertRaises(SystemExit) as exit:
+            controller.run_command(["fixture"])
+        self.assertEqual(exit.exception.code, 143)
+        kill.assert_called_once_with(process.pid, signal.SIGTERM)
+
 
 if __name__ == "__main__":
     unittest.main()
