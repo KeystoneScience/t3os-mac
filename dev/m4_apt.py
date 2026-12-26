@@ -16,8 +16,8 @@ KEYRINGS = {"ubuntu": ("ubuntu-archive-keyring.gpg", "80a36b0a6de2f69f49d2df75ef
 
 
 def index_sources(arch, channel):
-    if arch == "arm64" and channel == "chrome":
-        return ("chrome",)
+    if (arch == "arm64" and channel in ("chrome", "aurora")) or (arch in ("arm64", "amd64") and channel == "ubuntu"):
+        return (channel,)
     if arch in ("arm64", "amd64") and channel == "platform":
         return tuple(SOURCES) if arch == "arm64" else ("ubuntu",)
     raise ValueError("Unsupported package index")

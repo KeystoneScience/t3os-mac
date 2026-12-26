@@ -1,4 +1,5 @@
 from contextlib import redirect_stdout
+from http.client import IncompleteRead
 import io
 import json
 from pathlib import Path
@@ -27,16 +28,18 @@ class UpdateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)), \
                 patch.object(updates.shutil, "disk_usage", return_value=Mock(free=7 * 2**30)), \
                 patch.object(updates, "check_packages", side_effect=[
-                    ValueError("private-name"), {"ubuntu-arm64": "ok"}, ValueError("keyring")]), \
+                    updates.ChangedArtifact("private-name", "jq"), {"ubuntu-arm64": "ok"},
+                    updates.tarfile.ReadError("private-name"), ValueError("keyring")]), \
                 patch.object(updates, "publisher_pins", return_value={"uv": {}, "t3": {}}), \
-                patch.object(updates, "check_publisher", side_effect=[OSError("private-name"), {"matches": True}]), \
+                patch.object(updates, "check_publisher", side_effect=[IncompleteRead(b"private-name"), {"matches": True}]), \
                 redirect_stdout(io.StringIO()) as stream:
-            with self.assertRaisesRegex(ValueError, "platform-amd64, chrome-arm64, uv"):
+            with self.assertRaisesRegex(ValueError, "ubuntu-amd64, aurora-arm64, chrome-arm64, uv"):
                 updates.check_all()
             self.assertEqual(list(Path(tmp).iterdir()), [])
         self.assertNotIn("private-name", stream.getvalue())
         results = [json.loads(line) for line in stream.getvalue().splitlines()]
-        self.assertEqual(len(results), 5)
+        self.assertEqual(len(results), 6)
+        self.assertEqual(results[0]["ubuntu-amd64"], {"status": "failed", "error": "changed-artifact", "package": "jq"})
         self.assertEqual(results[1], {"ubuntu-arm64": "ok"})
         self.assertEqual(results[-1], {"t3": {"matches": True}})
 
@@ -99,7 +102,7 @@ class UpdateTests(unittest.TestCase):
                 patch.object(updates.m4_apt, "signed_index", side_effect=ValueError("bad keyring")), \
                 patch.object(updates.m4_apt, "inspect_update") as inspect:
             with self.assertRaisesRegex(ValueError, "keyring"):
-                updates.check_packages(Path(tmp), "arm64")
+                updates.check_packages(Path(tmp), "arm64", "aurora")
             inspect.assert_not_called()
 
     def test_chrome_checks_the_signed_stable_record_without_updating_the_lock(self):
@@ -142,6 +145,8 @@ class UpdateTests(unittest.TestCase):
     def test_chrome_is_separate_from_platform_repositories(self):
         apt = updates.m4_apt
         self.assertNotIn("chrome", apt.index_sources("arm64", "platform"))
+        self.assertEqual(apt.index_sources("arm64", "ubuntu"), ("ubuntu",))
+        self.assertEqual(apt.index_sources("arm64", "aurora"), ("aurora",))
         self.assertEqual(apt.index_sources("arm64", "chrome"), ("chrome",))
         with tempfile.TemporaryDirectory() as tmp, patch.object(updates.m4_release, "read_small", return_value=b"bad"):
             work = Path(tmp).resolve()

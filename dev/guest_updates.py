@@ -1,4 +1,5 @@
 import base64
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 from urllib.parse import urlsplit
 
@@ -21,6 +23,13 @@ AURORA_KEY = ("https://raw.githubusercontent.com/aurora-silicon/ubuntu-aurora/"
 GITHUB = "https://api.github.com/repos/"
 NPM = "https://registry.npmjs.org/"
 GOOGLE_KEY = "https://dl.google.com/linux/linux_signing_key.pub"
+CHECK_ERRORS = (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError, HTTPException, tarfile.TarError)
+
+
+class ChangedArtifact(ValueError):
+    def __init__(self, message, package=None):
+        super().__init__(message)
+        self.package = package
 
 
 def metadata(url):
@@ -48,7 +57,7 @@ def check_github(pin):
         raise ValueError("Pinned GitHub release unavailable")
     asset, = [a for a in data["assets"] if a["browser_download_url"] == pin["url"]]
     if asset["size"] != pin["bytes"] or asset["digest"] != pin["integrity"]:
-        raise ValueError("GitHub asset size or digest changed")
+        raise ChangedArtifact("GitHub asset size or digest changed")
     return latest
 
 
@@ -63,7 +72,7 @@ def check_npm(pin, suffix=""):
         data = metadata(url + "/" + selected)
     if (data["version"] != selected or data["dist"]["tarball"] != pin["url"]
             or data["dist"]["integrity"] != pin["integrity"]):
-        raise ValueError("npm artifact or integrity changed")
+        raise ChangedArtifact("npm artifact or integrity changed")
     return latest
 
 
@@ -96,7 +105,7 @@ def check_ubuntu(arch, pins, records):
                 and re.fullmatch("[0-9a-f]{64}", checksum or "")):
             raise ValueError("Invalid Ubuntu package record")
         if latest == pinned and checksum != digest:
-            raise ValueError(f"{name}:{arch} changed digest at the pinned version")
+            raise ChangedArtifact(f"{name}:{arch} changed digest at the pinned version", name)
         results[name] = compare(pinned, latest)
     return results
 
@@ -122,11 +131,11 @@ def check_chrome(query):
         if candidate not in entries:
             raise ValueError("Missing Chrome candidate in signed index")
     if any(row[0] == pin[0] and row != pin for row in entries):
-        raise ValueError("Chrome release size or digest changed")
+        raise ChangedArtifact("Chrome release size or digest changed")
     return dict(result, pin_indexed=pin in entries)
 
 
-def check_packages(work, arch, channel="platform"):
+def check_packages(work, arch, channel):
     names = m4_apt.index_sources(arch, channel)
     stage = work / (arch + "-" + channel)
     base = stage / "apt"
@@ -149,13 +158,12 @@ def check_packages(work, arch, channel="platform"):
     query = m4_apt.signed_index(stage, base, arch=arch, channel=channel)
     if channel == "chrome":
         return {"google-chrome-stable": check_chrome(query)}
+    if channel == "aurora":
+        kernel = m4_apt.feed_kernel(query)
+        return {"aurora-kernel": m4_apt.inspect_update(base, query, kernel)}
     pins = ubuntu_tools.plan(arch)
     records = query("apt-cache", "--no-all-versions", "show", *(f"{name}:{arch}" for name in pins))
-    results = {"ubuntu-" + arch: check_ubuntu(arch, pins, records)}
-    if arch == "arm64":
-        kernel = m4_apt.feed_kernel(query)
-        results["aurora-kernel"] = m4_apt.inspect_update(base, query, kernel)
-    return results
+    return {"ubuntu-" + arch: check_ubuntu(arch, pins, records)}
 
 
 def check_all():
@@ -164,12 +172,17 @@ def check_all():
     def collect(name, check):
         try:
             result = check()
-        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
+        except CHECK_ERRORS as error:
             failed.append(name)
-            result = {name: {"status": "failed", "error": type(error).__name__}}
+            detail = {"status": "failed", "error": type(error).__name__}
+            if isinstance(error, ChangedArtifact):
+                detail["error"] = "changed-artifact"
+                if error.package:
+                    detail["package"] = error.package
+            result = {name: detail}
         print(json.dumps(result, sort_keys=True), flush=True)
 
-    for arch, channel in (("amd64", "platform"), ("arm64", "platform"), ("arm64", "chrome")):
+    for arch, channel in (("amd64", "ubuntu"), ("arm64", "ubuntu"), ("arm64", "aurora"), ("arm64", "chrome")):
         if shutil.disk_usage(Path.home()).free < 6 * 2**30:
             raise ValueError("Allow 6 GiB free for signed indexes and the prebuilt kernel")
         with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
@@ -193,5 +206,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+    except CHECK_ERRORS as error:
         sys.exit(str(error) if isinstance(error, ValueError) else f"Update check failed ({type(error).__name__})")
