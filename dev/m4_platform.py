@@ -5,6 +5,7 @@ import pwd
 import re
 import stat
 import subprocess
+import sys
 
 import ubuntu_tools
 
@@ -53,14 +54,18 @@ def validate_plan(output):
     return changes
 
 
-def check_machine(machine, arch, os_release, compatible, kernel, config, pages, command_line):
+def identity(machine, arch, os_release, compatible):
     if (machine != "aarch64" or arch != "arm64" or os_release.get("ID") != "ubuntu"
             or os_release.get("VERSION_ID") != "26.04"):
         raise ValueError("Expected Ubuntu 26.04 ARM64")
     ids = compatible.rstrip(b"\0").split(b"\0")
     if not compatible.endswith(b"\0") or ids[0] != BOARD or CHIP not in ids:
         raise ValueError("Expected the base M4 Mac mini (j773g, t8132)")
-    if not re.fullmatch(r"[0-9][a-zA-Z0-9.+~-]*-aurora", kernel):
+
+
+def check_machine(machine, arch, os_release, compatible, kernel, config, pages, command_line):
+    identity(machine, arch, os_release, compatible)
+    if not re.fullmatch(r"[0-9][a-zA-Z0-9.+~-]*-aurora[0-9]*", kernel):
         raise ValueError("Expected a running Aurora kernel")
     options = set(config.splitlines())
     if not {"CONFIG_ARCH_APPLE=y", "CONFIG_ARM64_16K_PAGES=y"} <= options:
@@ -95,7 +100,7 @@ def check_base(packages, kernel):
         raise ValueError("Aurora graphics packages disagree on version")
 
 
-def native_base():
+def native_base(strict=True):
     if platform.system() != "Linux" or platform.machine() != "aarch64" or os.geteuid() == 0:
         raise ValueError("Run as an ordinary user on Aurora Ubuntu ARM64")
     home = Path.home()
@@ -105,16 +110,22 @@ def native_base():
         raise ValueError("Unexpected home directory")
     if subprocess.run(["/usr/bin/systemd-detect-virt", "--quiet"], timeout=5).returncode != 1:
         raise ValueError("Native activation refuses virtual machines and containers")
+    facts = (platform.machine(), ubuntu_tools.output("/usr/bin/dpkg", "--print-architecture"),
+             platform.freedesktop_os_release(), Path("/sys/firmware/devicetree/base/compatible").read_bytes())
+    identity(*facts)
     kernel = platform.release()
-    check_machine(platform.machine(), ubuntu_tools.output("/usr/bin/dpkg", "--print-architecture"),
-                  platform.freedesktop_os_release(), Path("/sys/firmware/devicetree/base/compatible").read_bytes(),
-                  kernel, Path("/boot", "config-" + kernel).read_text(), os.sysconf("SC_PAGE_SIZE"),
-                  Path("/proc/cmdline").read_text())
-    packages = read_packages(Path("/var/lib/dpkg/status").read_text())
-    check_base(packages, kernel)
-    missing = sorted(set(dependencies()) - packages.keys())
-    if missing:
-        raise ValueError("Missing userland packages: " + ", ".join(missing))
+    try:
+        check_machine(*facts, kernel, Path("/boot", "config-" + kernel).read_text(), os.sysconf("SC_PAGE_SIZE"),
+                      Path("/proc/cmdline").read_text())
+        packages = read_packages(Path("/var/lib/dpkg/status").read_text())
+        check_base(packages, kernel)
+        missing = sorted(set(dependencies()) - packages.keys())
+        if missing:
+            raise ValueError("Missing userland packages: " + ", ".join(missing))
+    except (ValueError, OSError):
+        if strict:
+            raise
+        print("Platform packages changed. Run t3os-m4 check before updating. Keep active work safe.", file=sys.stderr)
     runtime = Path(f"/run/user/{os.getuid()}")
     if (os.environ.get("XDG_RUNTIME_DIR") != str(runtime) or not (runtime / "bus").is_socket()
             or runtime.lstat().st_uid != os.getuid() or not stat.S_ISDIR(runtime.lstat().st_mode)):

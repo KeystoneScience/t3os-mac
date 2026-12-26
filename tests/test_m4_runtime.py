@@ -92,10 +92,40 @@ class RuntimeTests(unittest.TestCase):
 
     def test_commands_use_release_and_preserve_literal_arguments(self):
         release = self.prepare(self.old)
-        for name in ("workspace", "screen"):
-            self.assertEqual(runtime.command(self.base, name, ["list"]), [release / "bin" / ("t3os-" + name), "list"])
+        self.assertEqual(runtime.command(self.base, "screen", ["list"]), [release / "bin/t3os-screen", "list"])
+        self.assertEqual(runtime.command(self.base, "workspace", ["list"]),
+                         runtime.workspace_manager(self.base, ["list"]))
         args = ["printf", "%s", "$HOME", ""]
         self.assertEqual(runtime.command(self.base, "run", args), [release / "bin/t3os-guest", *args])
+
+    def test_active_damage_does_not_block_control_rollback_or_repair(self):
+        old = self.prepare(self.old)
+        new = self.prepare(self.new)
+        broken = new / "bin/t3os-workspace"
+        broken.write_text("damaged")
+        control = runtime.command(self.base, "workspace", ["close", "demo"])
+        self.assertNotEqual(control[0], broken)
+        with runtime.lock(self.base, "use"):
+            self.assertEqual(self.calls.call_args.args[0], runtime.workspace_manager(self.base, ["busy"]))
+            runtime.select(self.base, runtime.verify_release(self.base, self.old))
+        self.assertEqual(runtime.current(self.base), old)
+        self.assertEqual(self.prepare(self.new), new)
+        self.assertNotEqual(broken.read_text(), "damaged")
+        saved, = self.base.glob("recovered-*/" + self.new)
+        self.assertEqual((saved / "bin/t3os-workspace").read_text(), "damaged")
+        (new / "GUIDE.md").write_text("other damage")
+        self.assertEqual(self.prepare(self.new), new)
+        runtime.verify_tree(new)
+
+    def test_edits_to_agent_memory_do_not_change_the_release(self):
+        old = self.prepare(self.old)
+        for path in ("codex/AGENTS.md", "claude/CLAUDE.md"):
+            guide = self.base / "state" / path
+            self.assertFalse(guide.is_symlink())
+            guide.write_text("user memory")
+            self.prepare(self.old)
+            self.assertEqual(guide.read_text(), "user memory")
+            runtime.verify_tree(old)
 
 
 if __name__ == "__main__":

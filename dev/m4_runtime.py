@@ -39,12 +39,16 @@ def current(base):
     if link.is_symlink():
         target = link.readlink()
         if (target.parent != base / "releases" or not ID.fullmatch(target.name)
-                or target.resolve(strict=True) != target or not target.is_dir()):
+                or target.resolve() != target or (target.exists() and not target.is_dir())):
             raise ValueError("Unexpected active release link")
         return target
     if link.exists():
         raise ValueError("Unmanaged path at current")
     return None
+
+
+def workspace_manager(base, args):
+    return [SOURCE / "guest/bin/t3os-workspace", "--manage-m4", base, *args]
 
 
 @contextmanager
@@ -61,14 +65,11 @@ def lock(base, action):
             private(base / name, create=action == "prepare")
         if writing:
             active = current(base)
-            if active:
-                verify_tree(active)
-                result = subprocess.run([active / "bin/t3os-workspace", "busy"], timeout=12,
+            if active or (base / "state/workspaces.sock").exists():
+                result = subprocess.run(workspace_manager(base, ["busy"]), timeout=12,
                                         capture_output=True)
                 if result.returncode != 1:
                     raise ValueError("A workspace is running or its state is unknown")
-            elif (base / "state/workspaces.sock").exists():
-                raise ValueError("Check unmanaged workspace state")
         os.set_inheritable(fd, True)
         yield
     finally:
@@ -157,18 +158,32 @@ def prepare(base, commit, *, tools=None, fetch=False):
         shutil.copyfile(artifacts.LOCK, stage / "runtimes.json")
         checksum = tree_hash(stage)
         (stage / "SHA256").write_text(checksum + "\n")
-        if final.is_symlink() or final.exists():
-            verify_tree(final)
-            if checksum != tree_hash(final):
-                raise ValueError("A different build of this revision exists")
-        install_guest.configure_agents(base)
-        if not final.exists():
+        if final.is_symlink() or (final.exists() and not final.is_dir()):
+            raise ValueError("Unmanaged release path")
+        install_guest.configure_agents(base, guide_source=stage / "GUIDE.md")
+        if fetch:
+            install_guest.prepare_vite(stage, base)
+        if final.exists():
+            try:
+                verify_tree(final)
+            except (ValueError, OSError):
+                private(final)
+                backup = Path(tempfile.mkdtemp(prefix="recovered-", dir=base)) / commit
+                final.rename(backup)
+                try:
+                    stage.rename(final)
+                except BaseException:
+                    backup.rename(final)
+                    raise
+        else:
             stage.rename(final)
         select(base, final)
     return final
 
 
 def command(base, action, args):
+    if action == "workspace" and args and args[0] in ("list", "attach", "close"):
+        return workspace_manager(base, args)
     release = current(base)
     if not release:
         raise ValueError("Run t3os-m4 prepare first")

@@ -78,11 +78,13 @@ def run_command(argv):
 
 def desktop(space, command):
     screens = space["SPACES"]
-    n = screens.create("Guest desktop")
+    m4 = (ROOT / "M4").is_file()
+    n = screens.create("M4 desktop" if m4 else "Guest desktop")
     try:
         os.environ.update(DISPLAY=space["display"](n), XAUTHORITY=screens.auth_paths[n],
                           T3OS_SCREEN="terminal " + space["display"](n))
-        print(f"Private desktop {space['display'](n)}. From the host run dev/guest capture {100 + n}", file=sys.stderr)
+        hint = "Run t3os-m4 screen list" if m4 else f"From the host run dev/guest capture {100 + n}"
+        print(f"Private desktop {space['display'](n)}. {hint}", file=sys.stderr)
         return run_command(command or ["bash", "--norc", "-i"])
     finally:
         screens.destroy(n)

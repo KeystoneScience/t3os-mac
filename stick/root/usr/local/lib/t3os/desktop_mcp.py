@@ -32,6 +32,8 @@ import time
 import uuid
 
 GUEST = os.environ.get("T3OS_GUEST_ROOT")
+if GUEST:
+    sys.dont_write_bytecode = True
 SHARED_DISPLAY = None if GUEST else os.environ.get("T3OS_DISPLAY")
 SPACES = os.environ["T3OS_SPACES"] if GUEST else "/tmp/t3os-spaces"
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
@@ -273,7 +275,8 @@ def screen_info() -> str:
         raise RuntimeError(f"Cannot connect to private screen {d}.")
     shell = f'Run `echo "$DISPLAY"` in the next shell. If it differs, prefix GUI commands with DISPLAY={d}.'
     if GUEST:
-        return told(f"Private guest screen {s['n']}, DISPLAY={d}. The shell hook sets DISPLAY and "
+        target = "M4" if os.path.isfile(os.path.join(GUEST, "M4")) else "guest"
+        return told(f"Private {target} screen {s['n']}, DISPLAY={d}. The shell hook sets DISPLAY and "
                     "XAUTHORITY together. If either is missing, use launch. Use screenshot to view it. "
                     "This screen has no network listener and closes with the session.")
     return told(f"Private screen: space {s['n']}, DISPLAY={d}. {shell} To watch: vnc://{host}:{s['port']} "

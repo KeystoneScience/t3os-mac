@@ -56,7 +56,7 @@ def stage(target, commit, *, base=None, link=None, guide=None):
     (link or link_runtimes)(target / "runtime-bin")
 
 
-def configure_agents(base=None):
+def configure_agents(base=None, guide_source=None):
     state = (base or BASE) / "state"
     current = (base or BASE) / "current"
     for folder in ("claude", "codex", "t3", "vite-plus"):
@@ -68,7 +68,7 @@ def configure_agents(base=None):
     desktop = str(current / "lib/t3os/desktop_mcp.py")
     codex = f"""[mcp_servers.desktop]
 command = "/usr/bin/python3"
-args = [{json.dumps(desktop)}]
+args = ["-B", {json.dumps(desktop)}]
 env_vars = ["T3OS_SPACES", "T3OS_GUEST_ROOT", "XDG_RUNTIME_DIR", "T3OS_BROWSER"]
 
 [features]
@@ -78,7 +78,7 @@ shell_snapshot = false
 T3OS_AGENT = "codex"
 BASH_ENV = {json.dumps(hook)}
 """
-    claude = {"mcpServers": {"desktop": {"type": "stdio", "command": "/usr/bin/python3", "args": [desktop]}}}
+    claude = {"mcpServers": {"desktop": {"type": "stdio", "command": "/usr/bin/python3", "args": ["-B", desktop]}}}
     upstream = json.loads((OVERLAY / "etc/claude-code/managed-settings.json").read_text())
     start = next(h for h in upstream["hooks"]["SessionStart"][0]["hooks"] if "CLAUDE_ENV_FILE" in h["command"])
     start["command"] = start["command"].replace("/usr/local/lib/t3os/agent-shell.sh", hook)
@@ -89,7 +89,8 @@ BASH_ENV = {json.dumps(hook)}
         if config.is_symlink() or (config.exists() and not config.is_file()):
             raise ValueError(f"Unexpected guest config at {path}")
         if config.exists() and path == "codex/config.toml":
-            if config.read_text() != codex.replace(', "T3OS_BROWSER"', ''):
+            old = codex.replace('"-B", ', '')
+            if config.read_text() not in (old, old.replace(', "T3OS_BROWSER"', ''), codex.replace(', "T3OS_BROWSER"', '')):
                 continue
         elif config.exists():
             if path != "claude/settings.json":
@@ -104,7 +105,13 @@ BASH_ENV = {json.dumps(hook)}
             pending.replace(config)
     for path in ("codex/AGENTS.md", "claude/CLAUDE.md"):
         guide = state / path
-        if guide.is_symlink():
+        if guide_source is not None:
+            if guide.is_symlink() or (guide.exists() and not guide.is_file()):
+                raise ValueError("Unexpected provider guide path")
+            if not guide.exists():
+                with guide.open("xb") as output:
+                    output.write(guide_source.read_bytes())
+        elif guide.is_symlink():
             if guide.readlink() != current / "GUIDE.md":
                 raise ValueError("Unexpected guest guide link")
         elif not guide.exists():
@@ -128,9 +135,9 @@ def inventory(root):
     return entries
 
 
-def prepare_vite(release):
-    env = dict(os.environ, PATH=f"{release}/runtime-bin:/usr/bin:/bin", VP_ENV_FORBIDDEN="1",
-               VP_HOME=str(BASE / "state/vite-plus"), VP_SELF_SETUP_NO_MODIFY_PATH="1", GOMAXPROCS="2")
+def prepare_vite(release, base=None):
+    env = dict(HOME=str(release.parent), PATH=f"{release}/runtime-bin:/usr/bin:/bin", VP_ENV_FORBIDDEN="1",
+               VP_HOME=str((base or BASE) / "state/vite-plus"), VP_SELF_SETUP_NO_MODIFY_PATH="1", GOMAXPROCS="2")
     subprocess.run([release / "runtime-bin/vp", "--version"], env=env, cwd=release.parent,
                    check=True, timeout=180, stdout=subprocess.DEVNULL)
 

@@ -29,9 +29,16 @@ def main():
     verbs.add_parser("use", help="activate a previously verified local revision").add_argument("commit")
     for name in ("shell", "mcp"):
         verbs.add_parser(name)
-    for name in ("run", "desktop", "workspace", "screen", "doctor"):
+    doctor = verbs.add_parser("doctor", help="check the running agent environment")
+    formats = doctor.add_mutually_exclusive_group()
+    for flag in ("--share", "--json"):
+        formats.add_argument(flag, dest="args", action="store_const", const=[flag], default=[])
+    for name in ("run", "desktop", "workspace", "screen"):
         verbs.add_parser(name).add_argument("args", nargs=argparse.REMAINDER)
-    options = parser.parse_args()
+    passthrough = sys.argv[1:2] and sys.argv[1] in ("run", "desktop", "workspace", "screen")
+    options = parser.parse_args(sys.argv[1:2] if passthrough else None)
+    if passthrough:
+        options.args = sys.argv[2:]
     action = options.action
     if action == "plan":
         pins = guest_artifacts.plan("arm64")
@@ -46,7 +53,9 @@ def main():
         return
     if action == "run" and not options.args:
         parser.error("run requires a command")
-    base = m4_platform.native_base()
+    recovery = action in ("status", "use", "doctor", "screen") or (
+        action == "workspace" and options.args[:1] in (["list"], ["attach"], ["close"]))
+    base = m4_platform.native_base(strict=not recovery)
     if action == "check":
         print("Native platform prerequisites present. Hardware behavior still requires testing.")
         return
@@ -59,6 +68,9 @@ def main():
     with runtime.lock(base, action):
         if action == "prepare":
             runtime.prepare(base, commit, fetch=options.fetch_tools)
+            vite = guest_artifacts.plan("arm64")["vp"]["version"]
+            if not (base / "state/vite-plus" / vite).is_dir():
+                print("Vite+ needs initialization. Run t3os-m4 prepare --fetch-tools before using vp.", file=sys.stderr)
             print(f"Active revision {commit}")
         elif action == "use":
             release = runtime.verify_release(base, options.commit)

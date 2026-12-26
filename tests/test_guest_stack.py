@@ -208,7 +208,8 @@ class GuestStackTests(unittest.TestCase):
             self.assertFalse(result.get("isError"))
             return result["content"][0]
 
-        self.assertIn("Private guest screen", call("screen_info")["text"])
+        label = "Private M4 screen" if Path(ROOT, "M4").is_file() else "Private guest screen"
+        self.assertIn(label, call("screen_info")["text"])
         self.assertEqual(call("screenshot")["mimeType"], "image/png")
         self.assertFalse((home / ".tmp/plugins/.git").exists())
 

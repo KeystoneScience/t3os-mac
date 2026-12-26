@@ -24,7 +24,7 @@ def screens(runtime=None, sockets=Path("/tmp/.X11-unix")):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Watch a private guest screen or send one explicit input.")
+    parser = argparse.ArgumentParser(description="Watch a private screen or send one explicit input.")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("list")
     for name in ("watch", "key", "click", "text", "capture"):
@@ -47,7 +47,8 @@ def main():
     if args.action == "capture" and key in ("101", "102"):
         key = next((k for k in active if k.startswith(key + "-")), "")
     if key not in active:
-        parser.error("Screen closed or replaced. Run dev/guest screen list")
+        command = "t3os-m4" if (Path(__file__).resolve().parents[1] / "M4").is_file() else "dev/guest"
+        parser.error(f"Screen closed or replaced. Run {command} screen list")
     env = dict(os.environ, DISPLAY=":" + key.split("-")[0], XAUTHORITY=str(active[key]), MAGICK_THREAD_LIMIT="2")
     if args.action in ("watch", "capture") and sys.stdout.isatty():
         parser.error("Pipe the output to a viewer or a file")
@@ -67,7 +68,7 @@ def main():
         command = ["/usr/bin/xdotool", "key", "--", args.keys]
     elif args.action == "click":
         if not (0 <= args.x < 1440 and 0 <= args.y < 900):
-            parser.error("Point outside the guest screen")
+            parser.error("Point outside the screen")
         command = ["/usr/bin/xdotool", "mousemove", str(args.x), str(args.y), "click", "1"]
     else:
         text = sys.stdin.read(513)

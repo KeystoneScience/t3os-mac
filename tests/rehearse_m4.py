@@ -38,7 +38,7 @@ def package(directory):
     return app
 
 
-def rehearse(tmp, base):
+def rehearse(tmp, base, fresh):
     app = package(tmp)
     sys.path.insert(0, str(app / "dev"))
     import guest_artifacts as tools
@@ -49,16 +49,20 @@ def rehearse(tmp, base):
     commit = runtime.source_commit()
     expected = dict(line.split("=", 1) for line in (ROOT / "VERSION").read_text().splitlines())
     require(commit == expected["commit"], "Stale release")
+    store = None if fresh else tools.ROOT
+    print("Fresh pinned runtimes and Vite+ initialization" if fresh else
+          "Using the guest runtime cache and a copy of its Vite+ version", flush=True)
     with runtime.lock(base, "prepare"):
-        snapshot = runtime.prepare(base, commit, tools=tools.ROOT)
+        snapshot = runtime.prepare(base, commit, tools=store, fetch=fresh)
     marker = base / "work/keep"
     marker.write_text("retained")
     with runtime.lock(base, "prepare"):
-        require(runtime.prepare(base, commit, tools=tools.ROOT) == snapshot, "Second install differs")
-        require(runtime.verify_release(base, commit, tools=tools.ROOT) == snapshot, "Bad application receipt")
+        require(runtime.prepare(base, commit, tools=store) == snapshot, "Second install differs")
+        require(runtime.verify_release(base, commit, tools=store) == snapshot, "Bad application receipt")
     state = base / "state"
     vite = tools.plan("arm64")["vp"]["version"]
-    shutil.copytree(tools.ROOT.parent / "state/vite-plus" / vite, state / "vite-plus" / vite, symlinks=True)
+    if not fresh:
+        shutil.copytree(tools.ROOT.parent / "state/vite-plus" / vite, state / "vite-plus" / vite, symlinks=True)
     chrome = Path("/opt/google/chrome/.t3os-sha256").is_file()
     if chrome:
         run(ROOT / "dev/install_chrome.sh", "--verify")
@@ -71,19 +75,36 @@ def rehearse(tmp, base):
             run(*desktop, timeout=90, env=dict(os.environ, T3OS_BROWSER=engine, T3OS_SESSION_CAPTURES=str(tmp / engine)))
     fixture = hashlib.sha256(b"synthetic update").hexdigest()[:40]
     with runtime.lock(base, "prepare"):
-        other = runtime.prepare(base, fixture, tools=tools.ROOT)
+        other = runtime.prepare(base, fixture, tools=store)
         require(runtime.current(base) == other, "Simulated update did not switch revisions")
-    with runtime.lock(base, "use"):
-        runtime.select(base, runtime.verify_release(base, commit, tools=tools.ROOT))
-        require(runtime.current(base) == snapshot and marker.read_text() == "retained", "Rollback lost work")
-        (other / "GUIDE.md").write_text("damaged")
+    run(*runtime.command(base, "workspace", ["start", "recovery", "sleep", "60"]))
+    try:
+        (other / "bin/t3os-workspace").write_text("damaged")
+        names = subprocess.check_output(runtime.command(base, "workspace", ["list"]), timeout=12)
+        require(b"recovery" in names.splitlines(), "Lost a live workspace on active release damage")
         try:
-            runtime.verify_release(base, fixture, tools=tools.ROOT)
+            with runtime.lock(base, "prepare"):
+                raise AssertionError("Maintenance was allowed over the running workspace")
+        except ValueError as error:
+            require("workspace" in str(error), "Wrong reason for refusing maintenance")
+    finally:
+        run(*runtime.command(base, "workspace", ["close", "recovery"]))
+    with runtime.lock(base, "use"):
+        runtime.select(base, runtime.verify_release(base, commit, tools=store))
+        require(runtime.current(base) == snapshot and marker.read_text() == "retained", "Rollback lost work")
+        try:
+            runtime.verify_release(base, fixture, tools=store)
         except ValueError:
             pass
         else:
             raise ValueError("Accepted a damaged release")
-    print("Rehearsal passed, including simulated upgrade, rollback and damaged release refusal", flush=True)
+    with runtime.lock(base, "prepare"):
+        (snapshot / "GUIDE.md").write_text("damaged")
+    with runtime.lock(base, "prepare"):
+        repaired = runtime.prepare(base, commit, tools=store)
+        runtime.verify_tree(repaired)
+        require(marker.read_text() == "retained", "Repair lost work")
+    print("Rehearsal passed, including live workspace protection, rollback and active release repair", flush=True)
 
 
 def main():
@@ -93,11 +114,15 @@ def main():
     run("systemd-detect-virt", "--vm", "--quiet")
     os.umask(0o077)
     os.chdir(ROOT)
-    if shutil.disk_usage(Path.home()).free < 6 * 2**30:
-        sys.exit("Allow at least 6 GiB free before rehearsal")
+    if sys.argv[1:] not in ([], ["--fresh-tools"]):
+        sys.exit("Expected only --fresh-tools")
+    fresh = bool(sys.argv[1:])
+    min_free = 9 if fresh else 6
+    if shutil.disk_usage(Path.home()).free < min_free * 2**30:
+        sys.exit(f"Allow at least {min_free} GiB free before rehearsal")
     with tempfile.TemporaryDirectory() as tmp, \
             tempfile.TemporaryDirectory(prefix=".t3os-m4-test-", dir=Path.home() / ".local/share") as app:
-        rehearse(Path(tmp), Path(app))
+        rehearse(Path(tmp), Path(app), fresh)
 
 
 if __name__ == "__main__":
