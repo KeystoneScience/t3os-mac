@@ -46,6 +46,12 @@ notice, AMD64 behavior and the pinned baseline. Leave `VERSION` to releases.
   A busy lock means wait. Never unlink it to interrupt other work.
 - For offline plans, run `python3 tests/test_jq_plan.py` and
   `python3 tests/test_dependency_plan.py`. No host install is needed.
+- For [native preparation](docs/native-m4.md), use `python3 -B dev/m4 plan`,
+  `dev/guest m4-test` and `dev/guest m4-package`. Only after checking storage,
+  use `dev/guest m4-fresh` or `dev/guest m4-audit` for separate download tests.
+  Keep images in temporary guest storage. Never mount them or run their contents.
+  Preserve Aurora's kernel, drivers and boot management. The application package
+  does not authorize a native installation.
 
 ## Checks
 

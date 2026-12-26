@@ -2,7 +2,8 @@
 
 The guest now has [native tools and runtimes](arm64-dependencies.md), two
 tested browser engines, resumable workspaces and offline update and diagnostic coverage.
-[Gravity recovery](gravity-integration.md) remains a separate research track.
+[Aurora Ubuntu](native-m4.md) is the first native candidate. The
+[Gravity Linux research](gravity-integration.md) remains a fallback.
 Use these briefs for follow-up work. Keep real provider logins out of tests.
 
 Paste these ground rules with one brief into a separate worktree. Follow `AGENTS.md` and `CONTRIBUTING.md`.

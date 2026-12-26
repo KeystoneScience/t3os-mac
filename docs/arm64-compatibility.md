@@ -2,6 +2,7 @@
 
 The first target is the agent environment in an existing Ubuntu 26.04 ARM64 VM.
 Keep the AMD64 installer intact. Guest tests cannot establish native M4 boot or driver support.
+The [Aurora Ubuntu candidate](native-m4.md) has separate package, image and rollback checks.
 
 These are static findings from [pingdotgg/t3os v0.0.4](https://github.com/pingdotgg/t3os/tree/dcbf1566c10c0ebd4874b773055e65405cc8fd53).
 Results below distinguish this fork’s tests from upstream behavior. In the first column, `/` denotes `stick/root/`.

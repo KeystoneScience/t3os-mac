@@ -6,8 +6,10 @@ runs T3 Code, Codex, Claude Code and native development tools. You can
 detach a terminal, reconnect to the same job and watch two private desktops.
 WebKit works out of the box. Chrome and Playwright are optional.
 
-**VM only.** There is no native Mac installer or boot image. Keep macOS
-running. The [Gravity Linux research](docs/gravity-integration.md) is separate.
+**Native M4 boot is untested.** The [M4 candidate](docs/native-m4.md) packages
+the agent tools for Aurora Ubuntu Minimal on the base M4 Mac mini. Its
+desktop, tool and recovery tests run in a VM. The package contains no Mac
+installer, kernel or firmware. Keep macOS installed.
 
 Start with the [guest setup and tests](docs/guest-setup.md). In a prepared checkout, use these commands.
 
