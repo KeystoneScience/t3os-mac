@@ -11,7 +11,12 @@ the agent tools for Aurora Ubuntu Minimal on the base M4 Mac mini. Its
 desktop, tool and recovery tests run in a VM. The package contains no Mac
 installer, kernel or firmware. Keep macOS installed.
 
-Start with the [guest setup and tests](docs/guest-setup.md). In a prepared checkout, use these commands.
+To try the VM on an Apple Silicon Mac, start with the [setup guide](docs/guest-setup.md#new-guest-only).
+Run `dev/guest check` first. A fresh setup needs Git, Python 3.9 or newer
+and 48.7 GB free. After reviewing the downloads, run `dev/guest bootstrap`
+once. It creates and tests one VM. It leaves an existing VM in place.
+
+In a prepared checkout, use these commands.
 
 ```sh
 dev/guest health
@@ -24,6 +29,10 @@ Attach with `dev/guest workspace attach demo`. Press Ctrl+B, then D to detach.
 Run `dev/guest screen list` and `dev/guest capture 101` to inspect the first display.
 Close with `dev/guest workspace close demo`. Files stay in the guest.
 Run `dev/guest verify --stop` to test the installed revision and pause the VM.
+
+To [report a problem](CONTRIBUTING.md), review the JSON from `dev/guest report`.
+Already running Aurora Ubuntu on a base M4 Mac mini? The [tester kit](docs/native-m4.md#check-an-existing-aurora-system)
+checks compatibility without installing the application.
 
 See [dependencies](docs/arm64-dependencies.md) and [compatibility](docs/arm64-compatibility.md)
 for the tested scope. Use test projects only. No provider login is needed.

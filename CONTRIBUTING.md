@@ -13,6 +13,9 @@ the commit where an old issue stopped reproducing.
 - **Bugs.** Report one problem at a time. Include the commit, host and guest
   architectures, OS versions, steps, expected result and what actually happened.
   Remove personal details and secrets. Follow [SECURITY.md](SECURITY.md) for vulnerabilities.
+  For VM tests, review the output of `dev/guest report`. For an existing
+  Aurora system, use the [read-only check](docs/native-m4.md#check-an-existing-aurora-system).
+  Include the relevant JSON if you choose to share it. Keep raw logs private.
 - **Small fixes.** An obvious bug or incorrect instruction can go straight to a PR.
   For a larger fix, link a report that demonstrates the problem.
 - **New work.** Open a proposal here first and agree on scope with a maintainer.

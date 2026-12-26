@@ -11,6 +11,8 @@ Open a page with `open_url`, or use `launch` for a guest program such as
 `xterm`. Check `windows` and `screenshot` to see it. Use `click`, `key` and
 `type_text` on this session's display. The shell hook sets DISPLAY and XAUTHORITY
 together. If either is missing, use `launch`.
+Use `env -u DISPLAY` inside an agent shell to run a child command without
+the current screen.
 
 Use HTTP or HTTPS with `open_url`. Chrome windows on a screen share one
 disposable profile. The other screen has its own profile. If Chrome is absent,
@@ -26,6 +28,8 @@ Run `t3os info` for the installed commit and `t3os doctor` for a local check.
 Use Python with `uv`, Node.js with npm or pnpm, Bun, Go, Rust or the system
 C compiler. Use `fd`, `rg`, `delta` and `tmux` in the shell. Keep builds to two
 workers. Stop before the root filesystem falls below 4 GiB free.
+Commands installed by `go install` and `cargo install` stay on the guest
+PATH across application updates. Keep the host shell configuration intact.
 
 With the optional Chrome package, use `google-chrome --headless` or run
 Playwright with `channel: "chrome"` and `chromiumSandbox: true`. Use one

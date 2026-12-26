@@ -33,12 +33,12 @@ notice, AMD64 behavior and the pinned baseline. Leave `VERSION` to releases.
 - Read [the guest setup](docs/guest-setup.md) and use the lead checkout for VM control.
   Run `dev/guest health` first. On resume use `dev/guest start` or `dev/guest shell`.
   Never create or install another VM on resume.
-- Only in a new environment with verified local Lima tools, review the manifest and
-  package pins, check storage, then run `dev/guest create` and `dev/guest setup`.
+- Only for an approved fresh setup, review the manifest and package pins. Run `dev/guest check`
+  before `dev/guest bootstrap`. Keep local VM state in the lead checkout.
 - Review code before running it. After a local commit, use `dev/guest sync`
   to install that revision and `dev/guest verify` to test it. Use
   `python3 -B dev/test_bridge.py` with the guest running for the two-client check.
-  Run `dev/guest stop` to pause.
+  Run `dev/guest report` for results at HEAD and `dev/guest stop` to pause.
 - Keep provider permissions intact. Do not sign into a provider, start paid
   model work, register a service or expose guest ports for testing.
   Use the guest-only commands in [the guide](guest/GUIDE.md).
@@ -47,8 +47,9 @@ notice, AMD64 behavior and the pinned baseline. Leave `VERSION` to releases.
 - For offline plans, run `python3 tests/test_jq_plan.py` and
   `python3 tests/test_dependency_plan.py`. No host install is needed.
 - For [native preparation](docs/native-m4.md), use `python3 -B dev/m4 plan`,
-  `dev/guest m4-test` and `dev/guest m4-package`. Only after checking storage,
-  use `dev/guest m4-fresh` or `dev/guest m4-audit` for separate download tests.
+  `dev/guest m4-test`, `dev/guest m4-package` and `dev/guest m4-kit`.
+  Only after checking storage, use `dev/guest check-updates`,
+  `dev/guest m4-fresh` or `dev/guest m4-audit` for separate download tests.
   Keep images in temporary guest storage. Never mount them or run their contents.
   Preserve Aurora's kernel, drivers and boot management. The application package
   does not authorize a native installation.

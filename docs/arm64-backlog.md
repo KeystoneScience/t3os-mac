@@ -5,6 +5,8 @@ tested browser engines, resumable workspaces and offline update and diagnostic c
 [Aurora Ubuntu](native-m4.md) is the first native candidate. The
 [Gravity Linux research](gravity-integration.md) remains a fallback.
 Use these briefs for follow-up work. Keep real provider logins out of tests.
+Until the integration branch includes these tools, use the reviewed
+`feat/m4-native-prep` commit as the starting point for each brief.
 
 Paste these ground rules with one brief into a separate worktree. Follow `AGENTS.md` and `CONTRIBUTING.md`.
 The lead controls the single guest, installs, heavy jobs and integration.
@@ -13,7 +15,7 @@ Keep work local. No secrets, host or service changes, pushes, paid calls or dele
 ## 1. Dependencies
 
 - **Start** from `port/arm64-bootstrap`. Own `docs/arm64-dependencies.md`, `dev/ubuntu-tools.lock`, `dev/guest-artifacts.json` and their offline tests.
-- **Needs** the resolver and Ubuntu 26.04 guest package metadata from the lead. Compare the checked-in pins with the next available security updates. Trace each target download separately from build tools.
+- **Needs** the resolver and the lead's `dev/guest check-updates` results. Compare the checked-in pins with the next available security updates. Trace each target download separately from build tools.
 - **Test** ARM64 and AMD64 twice against fixed metadata. Compare plans, simulate apt in the guest through the lead and reject unknown targets or bad checksums before writes.
 - **Stop** work on any tool lacking a verified native artifact. Keep the installer guard and flag x86-only tools.
 - **Return** a package and artifact matrix with versions, sources, SHA-256 evidence, repeatable guest install plans and test results.
@@ -22,7 +24,7 @@ Keep work local. No secrets, host or service changes, pushes, paid calls or dele
 
 - **Start** from `port/arm64-bootstrap`. Own only `tests/test_arm64_sessions.py` and `tests/test_guest_desktop.py`.
 - **Needs** the lead to run the test in the existing Ubuntu ARM64 guest with Chrome, WebKit, Xvfb, Xvnc, Openbox and a disposable user. Stub Tailscale and keep displays local. Use dummy data only.
-- **Test** reconnect after the desktop client dies and a new browser takes its display. Repeat two concurrent `t3os-space` sessions. Show a different labeled window on each display. Check each screenshot shows only its label. Close one, verify the other works, then close it and check for leftover processes, sockets and session keys.
+- **Test** reconnect after the desktop client dies and a new browser takes its display. Confirm that an expired screen ID cannot deliver input to the replacement. Test overlapping desktop commands with a nested agent. Close one display and confirm the other still receives the intended input. Check for leftover processes, sockets and session keys.
 - **Stop** if isolation fails or GUI dependencies would leave less than 4 GiB free in the guest. Defer large installs.
 - **Return** the test, teardown results and two sanitized captures outside Git. Mark any skipped live check.
 

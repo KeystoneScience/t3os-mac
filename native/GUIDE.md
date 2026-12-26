@@ -18,6 +18,9 @@ Keep browser sandboxes enabled.
 Use `t3os info` to see the application revision. Run `t3os doctor` for local
 checks. Keep builds to two workers. Stop before free space falls below
 4 GiB. The agent homes and projects live under the user's T3 OS directory.
+Commands installed by `go install` and `cargo install` stay on the T3 OS
+PATH across application updates. Use `t3os-m4 report` for a local check of
+the platform. Review any report before sharing it.
 Avoid changing system services, security controls and network settings.
 
 ## Recovery

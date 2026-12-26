@@ -3,8 +3,43 @@
 This fork runs the T3 OS agent tools in one disposable Ubuntu Server 26.04
 ARM64 guest. The Mac controls the VM. All guest commands run as `tester`.
 Keep real accounts, private projects and host credentials outside the guest.
-There is no native Apple Silicon installer. [New setup](#new-guest-only) is
-only for a fresh checkout.
+There is no native Apple Silicon installer. If a VM already exists, go to
+[Resume](#resume) in the checkout that owns it.
+
+## New guest only
+
+Use a local Git checkout on an Apple Silicon Mac with Python 3.9 or newer.
+Keep the path short enough for [Lima's macOS socket](https://github.com/lima-vm/lima/blob/v2.3.2/pkg/instance/create.go#L37-L42).
+Start with `dev/guest health`, then run `dev/guest check`. Neither command
+downloads anything or starts the VM. A fresh setup needs 48.7 GB free
+for the 22 GiB disk, 5 GB overhead and 20 GB reserve.
+
+Review [the manifest](../dev/ubuntu-arm64.yaml), [the Lima release](https://github.com/lima-vm/lima/releases/tag/v2.3.2)
+and [the tool pins](arm64-dependencies.md). If the check reports readiness
+for a new guest, run these commands in order.
+
+```sh
+dev/guest bootstrap
+dev/guest run t3os doctor
+dev/guest report
+```
+
+`bootstrap` downloads the pinned tools, creates one VM and verifies the
+installed revision. Lima and the VM stay under the ignored `.local/`
+directory. The guest gets 4 vCPUs, 6 GiB of RAM and a test account. The
+Mac shares no folders, credentials or devices. WebKit is included. The
+tested guest had over 12 GiB free even with optional Chrome installed.
+
+Stop on a checksum mismatch or an unexpected VM. If setup was interrupted,
+check `dev/guest health`. A repeat of `bootstrap` leaves an existing VM
+alone. For a complete disk and manifest, start the guest and check the
+installed revision. If the package or tool setup failed, fix the reported
+problem before running `dev/guest setup` and `dev/guest verify` in that VM.
+Preserve any partial files for inspection. Never create a replacement on resume.
+
+The pinned Ubuntu image needs a virtual disk of at least 3.5 GiB.
+If the image expires, compare a replacement with Canonical's published
+SHA256SUMS and review the manifest before updating its hash.
 
 ## Resume
 
@@ -107,6 +142,10 @@ dev/guest tour
 - The bridge test uses two host clients. `sessions` runs the separate
   TigerVNC fixture over Unix sockets. `tour` records two dummy sessions
   to a local MP4. Keep captures, recordings and raw logs out of Git.
+- `dev/guest report` prints local JSON without starting the VM. It shows
+  whether the installed revision matches HEAD and the last result of each
+  recorded check. A result for a different commit cannot count as a pass
+  for HEAD. Review the JSON before sharing it. Nothing is sent automatically.
 - To roll back the application, run `dev/guest sync COMMIT` with a reviewed
   compatible commit hash whose runtimes are staged. Check `dev/guest run t3os info`.
   Run `dev/guest sync` to return to HEAD. Work, settings and system packages
@@ -133,30 +172,6 @@ and [Gravity hardware gates](gravity-integration.md).
 Tests use local fixtures. They do not sign into a provider, send prompts,
 register a service or test native boot. The PC installer guard stays in place.
 Hosted CI and full PC installation are separate checks.
-
-## New guest only
-
-On an Apple Silicon Mac with Python 3, review [the manifest](../dev/ubuntu-arm64.yaml)
-and the [Lima release](https://github.com/lima-vm/lima/releases/tag/v2.3.2).
-Reserve 22 GiB plus 5 GB overhead and 20 GB free. In a fresh checkout only, run
-the following after the host preflight. Stop if either digest check fails.
-The pinned Ubuntu image has a 3.5 GiB virtual minimum. If it expires, verify a
-replacement against Canonical's published SHA256SUMS before changing the pin.
-
-```sh
-set -e
-mkdir -p .local/tools
-curl -fLsS --max-time 180 -o .local/lima.tgz https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Darwin-arm64.tar.gz
-echo '40fcf4757d218735382c25ac69b82eb6cff87e85f55eb476352372080d92cf51  .local/lima.tgz' | shasum -a 256 -c -
-tar -xzf .local/lima.tgz -C .local/tools
-dev/guest create
-dev/guest setup
-dev/guest verify
-```
-
-Setup installs signed Ubuntu packages and checksum-pinned user tools. Allow
-space for Vite+ initialization. The tested 22 GiB guest had over 12 GiB free
-after provisioning, including the optional Chrome package.
 
 ## Manual CI
 

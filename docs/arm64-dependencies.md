@@ -7,6 +7,14 @@ architecture or change the host's package sources.
 
 ## Reproduce the selection
 
+After checking storage, run `dev/guest check-updates` in the lead
+checkout. It compares the package lock with signed ARM64 and AMD64
+indexes. It also checks the ARM64 kernel, the publisher metadata for
+the runtimes and Playwright, and Chrome's signed index. A new publisher version
+appears as `"matches": false`. Review it separately. The command never
+installs an update or changes a pin. The AMD64 check reads package
+metadata and does not run AMD64 binaries.
+
 From the repository root, these read-only commands print package, architecture,
 version and SHA-256. They require Python 3 and work offline.
 
@@ -102,7 +110,7 @@ The graphics probes use Mesa software rendering. They cannot test a Mac GPU.
 `dev/guest chrome` adds [Google Chrome stable](https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-arm64/Packages)
 159.0.8154.112-1 for ARM64. The [installer](../dev/install_chrome.sh) checks
 the 141,972,020-byte package against its SHA-256 pin and verifies the package
-architecture and version. To refresh it, verify the signed repository metadata
+architecture and version. To refresh [the pin](../dev/chrome-arm64.lock), verify the signed repository metadata
 with [Google's signing key](https://www.google.com/linuxrepositories/), match
 the index hash, then review the ARM64 package URL, size and digest. Extract
 only the selected payload into the guest. Keep the VM's package sources,

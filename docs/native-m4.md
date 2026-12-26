@@ -16,6 +16,7 @@ dev/guest health
 python3 -B dev/m4 plan
 dev/guest m4-test
 dev/guest m4-package
+dev/guest m4-kit
 ```
 
 - `plan` prints the target, Ubuntu dependencies and pinned runtime versions.
@@ -23,16 +24,38 @@ dev/guest m4-package
   a temporary directory. It reuses verified guest runtimes and Vite+ files.
   The normal native activation command must refuse the VM. The rehearsal
   tests the clients, desktops, workspace protection and application recovery.
-- `m4-package` writes an ARM64 Debian package under `.local/` and prints the
-  SHA-256. Keep its full Git commit and checksum together. The package has
+- `m4-package` writes an ARM64 Debian package under `.local/` with a
+  `.sha256` file. Keep its full Git commit and checksum together. The package has
   no maintainer scripts, agent binaries, host settings, logins or boot files.
+- `m4-kit` builds the same package and a [read-only test](../native/TESTING.md).
+  Verify both outputs on the Mac before sharing them.
+
+  ```sh
+  revision=$(git rev-parse HEAD)
+  (cd .local && shasum -a 256 -c "t3os-m4-$revision.deb.sha256" "t3os-m4-$revision.tar.gz.sha256")
+  ```
+
 - `dev/guest m4-tour` records two WebKit sessions with dummy data.
+
+If you have an existing Ubuntu 26.04 ARM64 test machine, you can build
+the kit there without a Mac. As an ordinary user, export the reviewed
+commit in a fresh directory. Git stamps the commit in `VERSION`.
+
+```sh
+tests/private-check.sh "$(git rev-parse HEAD)"
+work=$(mktemp -d)
+git archive HEAD -o "$work/source.tar"
+tar -xf "$work/source.tar" -C "$work"
+python3 -B "$work/dev/build_m4.py" --kit "$work/test.tar.gz"
+sha256sum "$work/test.tar.gz"
+```
 
 For the separate download checks, run the host storage preflight first.
 Close workspaces, shells and desktop clients. Use the existing VM.
 
 | Command | What to expect |
 | --- | --- |
+| `dev/guest check-updates` | Needs 6 GiB free in the guest. Checks signed indexes, the prebuilt Aurora kernel and publisher metadata without downloading the Ubuntu image. Leaves pins unchanged. |
 | `dev/guest m4-fresh` | Needs 9 GiB free in the guest. Fetches about 779 MB of runtime archives, then Playwright and Vite+ dependencies. Tests use a new application directory. |
 | `dev/guest m4-audit` | Needs 12 GiB free in the guest and 10 GiB above the host's 23 GB stop threshold. Downloads a 2.88 GB public ZIP, three pinned Python readers, signed indexes and a prebuilt kernel. Checks files and simulates APT changes without mounting the image or executing its contents. |
 
@@ -71,6 +94,28 @@ tree. A mixed boot set failed the checks. For a staged copy, run
 Use `--kernel-only` for an extracted kernel package. Only a complete set can
 check the initramfs and Stage 2. Never mix Aurora and [Gravity](gravity-integration.md)
 boot files. Gravity's Fedora base needs separate packaging.
+
+## Check an existing Aurora system
+
+If you already run Aurora Ubuntu Minimal on a base M4 Mac mini, you can
+test the application prerequisites without installing anything. Keep
+macOS and the current boot settings intact. Do not install Linux to
+submit a report.
+
+1. Obtain a tester kit and a trusted SHA-256 for the same commit. Verify
+   the full archive before extracting it into an empty directory. Stop
+   if the hash differs. The checksum inside the archive covers the package
+   only.
+2. Review the [kit instructions](../native/TESTING.md) and the included
+   Python files. In a normal Linux login session, open `t3os-m4-test` and
+   run `python3 -IB check.py`. Leave the package uninstalled.
+3. Look for `"status": "passed"` and `"install_plan": "simulated"`.
+   If blocked, check the named stage. The VM should stop at
+   `physical-machine`. Share the JSON only after reviewing it.
+
+With an existing application installation, `t3os-m4 report` checks the
+platform alone. A checkout also supports `python3 -B dev/m4 report`.
+Neither command tests drivers or installs packages.
 
 ## In-person hardware gate
 
