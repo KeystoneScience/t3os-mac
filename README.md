@@ -1,4 +1,6 @@
-# T3 OS for the M4 Mac mini
+# T3 OS for the M4 Max Mac Studio and base M4 Mac mini
+
+See the [Studio deployment and verification guide](docs/studio.md) for J575c.
 
 This unofficial [T3 OS](https://github.com/pingdotgg/t3os) port runs the agent
 environment in an Ubuntu Server 26.04 ARM64 VM on Apple Silicon. The guest
@@ -7,7 +9,7 @@ detach a terminal, reconnect to the same job and watch two private desktops.
 WebKit works out of the box. Chrome and Playwright are optional.
 
 **Native M4 boot is untested.** The [M4 candidate](docs/native-m4.md) packages
-the agent tools for Aurora Ubuntu Minimal on the base M4 Mac mini. Its
+the agent tools for Aurora Ubuntu Minimal on both models. Its
 desktop, tool and recovery tests run in a VM. The package contains no Mac
 installer, kernel or firmware. Keep macOS installed.
 

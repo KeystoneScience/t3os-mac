@@ -1,9 +1,11 @@
-# Base M4 Mac mini candidate
+# Native M4 application candidate
+
+For the M4 Max Studio see the [Studio guide](studio.md). The commands below default to the base M4 Mac mini.
 
 **No native boot has been tested by this fork.** The supported test environment
 is the [Ubuntu ARM64 VM](guest-setup.md). The experimental `t3os-m4` package
 targets an existing Aurora Ubuntu 26.04 installation on the base M4 Mac mini
-(`j773g`, `t8132`). It contains the T3 OS tools and application launcher.
+(`j773g`, `t8132`) or M4 Max Mac Studio (`j575c`, `t6041`). It contains the T3 OS tools and application launcher.
 Aurora supplies the operating system, kernel, drivers and boot components.
 
 ## Reproduce the VM checks
@@ -139,7 +141,7 @@ hardware test. Never run the PC installer or its storage steps on this Mac.
    Stop on an unsupported board, changed layout, missing recovery path or
    inadequate space. Never infer resize capacity from free bytes alone.
 3. Leave installation and Recovery authorization to the owner. The only
-   target for this package is **Ubuntu Minimal alongside macOS**. First
+   installation layout for this package is **Ubuntu Minimal alongside macOS**. First
    verify that both systems can start and return to each other, then apply
    Aurora's current security updates and verify boot again.
 

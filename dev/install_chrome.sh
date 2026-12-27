@@ -62,13 +62,14 @@ if [[ $old != "$digest" ]]; then
     test ! -L /opt/google
     test ! -L /opt/google/chrome
     test "$(stat -c %u /opt)" = 0
+    # sudo may retain the staging umask of 077. The tester must traverse this parent.
+    umask 022
     mkdir -p /opt/google
     test "$(stat -c %u /opt/google)" = 0
     if [[ -n $3 ]]; then
       test ! -e "/opt/google/.t3os-previous-$3"
       test ! -L "/opt/google/.t3os-previous-$3"
     fi
-    umask 022
     stage=$(mktemp -d /opt/.t3os-chrome-XXXXXXXX)
     prior=$3
     cleanup() {
