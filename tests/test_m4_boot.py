@@ -330,6 +330,23 @@ class BootTests(unittest.TestCase):
         self.rejected(IMAGE, image[:-1], "EFI")
         self.rejected(IMAGE, b"\x7fELF" + image[4:], "compression")
 
+    def test_shared_distribution_build_checks_release_even_with_empty_localversion(self):
+        version = "7.4.0-aurora22"
+        image = self.root / ("boot/vmlinuz-" + version)
+        config = self.root / ("boot/config-" + version)
+        shared = OPTIONS.replace(b"-10-aurora", b"") + b"# CONFIG_LOCALVERSION_AUTO is not set\n"
+        config.write_bytes(shared)
+        image.write_bytes(kernel(shared, version))
+        boot.check_kernel(self.root, version, "-aurora22")
+        image.write_bytes(kernel(shared, "7.4.0-aurora21"))
+        with self.assertRaisesRegex(ValueError, "banner"):
+            boot.check_kernel(self.root, version, "-aurora22")
+        for wrong in (OPTIONS, shared.replace(b"# CONFIG_LOCALVERSION_AUTO is not set", b"CONFIG_LOCALVERSION_AUTO=y")):
+            config.write_bytes(wrong)
+            image.write_bytes(kernel(wrong, version))
+            with self.assertRaisesRegex(ValueError, "LOCALVERSION"):
+                boot.check_kernel(self.root, version, "-aurora22")
+
     def test_kernel_and_staged_config_must_agree(self):
         self.rejected(CONFIG, OPTIONS + b"CONFIG_EXTRA=y\n", "embedded config")
         self.rejected(IMAGE, self.files[IMAGE].replace(b"IKCFG_ED", b"BAD_NEWS"), "embedded config")

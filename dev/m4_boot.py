@@ -172,7 +172,13 @@ def check_kernel(root, release, suffix, board=DEFAULT_BOARD):
             key, _, value = line[7:].partition("=")
             require(key not in options and value, "Duplicate or malformed kernel config option")
             options[key] = value
-    require(options.get("LOCALVERSION") == f'"{suffix}"', "Kernel CONFIG_LOCALVERSION mismatch")
+    # Aurora's cross-distribution -auroraNN images supply the suffix at build
+    # time. The embedded banner above must still match the full release.
+    if re.fullmatch(r"-aurora[0-9]+", suffix):
+        require(options.get("LOCALVERSION") == '""' and options.get("LOCALVERSION_AUTO") == "n",
+                "Unexpected kernel CONFIG_LOCALVERSION for the distribution build")
+    else:
+        require(options.get("LOCALVERSION") == f'"{suffix}"', "Kernel CONFIG_LOCALVERSION mismatch")
     # The Studio has external display chains enabled by the display gate.
     # The Mini's legacy T8132 platform handoff is not a T6041 readiness check.
     handoff = "APPLE_DISPLAY_GATE" if board == "j575c" else "APPLE_T8132_PLATFORM_HANDOFF"
