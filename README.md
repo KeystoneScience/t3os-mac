@@ -5,7 +5,7 @@ Run T3 Code, Codex and Claude Code on a Mac dedicated to coding agents. The nati
 > [!WARNING]
 > **Experimental.** The application passed Ubuntu ARM64 VM tests. Physical Mac boot and native activation remain unverified. This package requires Linux already installed on the Mac. Keep internal macOS for [Recovery](https://github.com/aurora-silicon/aurora-distributions/blob/main/docs/whole-disk.md). Never use the upstream PC disk installer on a Mac.
 
-[Download the Studio prerelease](https://github.com/KeystoneScience/t3os-mac/releases/tag/v0.0.4-studio.1) · [Studio guide](docs/studio.md) · [Validation report](docs/studio-validation.md) · [Try a VM first](docs/guest-setup.md)
+[Download Studio v0.0.8-studio.1](https://github.com/KeystoneScience/t3os-mac/releases/tag/v0.0.8-studio.1) · [Studio guide](docs/studio.md) · [Validation report](docs/studio-validation-0.0.8.md) · [Try a VM first](docs/guest-setup.md)
 
 **Hardware targets**
 
@@ -28,7 +28,7 @@ The checker verifies the package, identifies the board and asks APT to simulate 
 
 **Build and attribution**
 
-This unofficial fork integrates [T3OS main](https://github.com/pingdotgg/t3os/tree/main) (0.0.8) with [theomilll’s M4 port](https://github.com/theomilll/t3os-m4/pull/2). The downloadable Studio preview and its validation report cover the earlier 0.0.4 build. Aurora supplies the operating system, firmware and drivers. The [MIT license](LICENSE) and original attribution apply. Third-party tools are downloaded separately under their own terms.
+This unofficial fork integrates [T3OS main](https://github.com/pingdotgg/t3os/tree/main) (0.0.8) with [theomilll’s M4 port](https://github.com/theomilll/t3os-m4/pull/2). Aurora supplies the operating system, firmware and drivers. The [MIT license](LICENSE) and original attribution apply. Third-party tools are downloaded separately under their own terms.
 
 For a local build, follow the [isolated guest setup](docs/guest-setup.md), then run `dev/guest studio-test`, `dev/guest studio-audit` and `dev/guest m4-kit`. The audit downloads a 2.88 GB image. See [Contributing](CONTRIBUTING.md) for test guidance.
 
