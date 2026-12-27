@@ -59,7 +59,13 @@ def package(directory):
     result = subprocess.run([command, "prepare"], capture_output=True, timeout=10)
     require(result.returncode != 0 and b"refuses virtual machines" in result.stderr and not before.exists(),
             "The virtual machine guard failed")
-    print("Repeated build, package contents and virtual machine guard passed", flush=True)
+    unit = directory / "t3os-studio.service"
+    template = (ROOT / "native/t3os-studio.service").read_text()
+    require(template.count("/usr/bin/t3os-m4") == 2 and "--host 127.0.0.1 --port 3773" in template,
+            "Expected the loopback-only service")
+    unit.write_text(template.replace("/usr/bin/t3os-m4", str(command)))
+    run("systemd-analyze", "--user", "verify", "--man=no", unit)
+    print("Repeated build, package contents, service syntax and virtual machine guard passed", flush=True)
     return app
 
 
@@ -124,7 +130,8 @@ def rehearse(tmp, base, fresh, tour, board):
         run(*stack, timeout=180, env=dict(os.environ, T3OS_LIVE_TEST="1"))
         for engine in (("chrome", "webkit") if chrome else ("webkit",)):
             desktop = runtime.command(base, "run", ["python3", "-B", "tests/test_guest_desktop.py", "-v"])
-            run(*desktop, timeout=90, env=dict(os.environ, T3OS_BROWSER=engine, T3OS_SESSION_CAPTURES=str(tmp / engine)))
+            run(*desktop, timeout=90, env=dict(os.environ, T3OS_BROWSER=engine, T3OS_TEST_BOARD=board,
+                                              T3OS_SESSION_CAPTURES=str(tmp / engine)))
     fixture = hashlib.sha256(b"synthetic update").hexdigest()[:40]
     with runtime.lock(base, "prepare"):
         other = runtime.prepare(base, fixture, tools=store, board=board)

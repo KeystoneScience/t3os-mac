@@ -319,7 +319,8 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(auth.is_file())
         limit = subprocess.check_output(["systemctl", "--user", "show", f"{unit}.slice",
                                          "-p", "MemoryMax", "--value"], text=True, timeout=5)
-        self.assertEqual(int(limit), 1536 * 2**20)
+        studio = os.environ.get("T3OS_TEST_BOARD") == "j575c"
+        self.assertEqual(int(limit), 4 * 2**30 if studio else 1536 * 2**20)
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp, "ready")
             cmd = ('test -d "$CODEX_HOME" && test -d "$CLAUDE_CONFIG_DIR" && test -d "$T3CODE_HOME" '

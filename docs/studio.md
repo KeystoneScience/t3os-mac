@@ -21,7 +21,7 @@ apt-get -s --no-remove --no-install-recommends install ./t3os-m4.deb
 
 ## Activate only after reviewing the simulation
 
-Install the same verified package. Check the final APT prompt. Only the package install requires elevated privileges. Preparation downloads pinned ARM64 user tools. Use fixtures first and keep provider credentials outside the trial.
+Install the same verified package. Check the final APT prompt. Only the package install requires elevated privileges. Preparation downloads pinned ARM64 user tools. WebKit works by default. Chrome must be installed separately on native Ubuntu. Use fixtures first and keep provider credentials outside the trial.
 
 ```sh
 sudo apt-get --no-remove --no-install-recommends install ./t3os-m4.deb
