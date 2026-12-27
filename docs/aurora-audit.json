@@ -1,0 +1,43 @@
+{
+  "kernel": "7.3.0-10-aurora",
+  "board": "apple,j575c",
+  "build": 51406500429,
+  "packages": 548,
+  "kernel_page_bytes": 16384,
+  "user4k": "requested",
+  "early_modules": 25,
+  "grub_entries": 3,
+  "apt_preferences": 3,
+  "filesystem_checksums": "passed",
+  "boot_files": "passed",
+  "native_boot": "untested",
+  "libraries": {
+    "runtime_elf_files": 66,
+    "vite_elf_files": 7,
+    "bundled_libraries": 23,
+    "system_libraries": 11,
+    "required_versions": 46
+  },
+  "simulation": {
+    "new_packages_including_kit": 745,
+    "upgrades": [
+      "libc-gconv-modules-extra",
+      "libc6",
+      "libc-bin",
+      "locales"
+    ],
+    "dependency_download_bytes": 486516458,
+    "unpacked_dependency_bytes": 1966366720,
+    "removals": 0,
+    "protected_changes": 0,
+    "feed_kernel": "7.4.0-aurora22",
+    "update": {
+      "board": "j575c",
+      "release": "7.4.0-aurora22",
+      "sha256": "5159a4aa3ccd8abfcdb9d62cbc7d664a669cd756fbc80af30fd3681827e391dd",
+      "kernel_files": "passed",
+      "generated_boot_files": "not checked",
+      "installed": false
+    }
+  }
+}

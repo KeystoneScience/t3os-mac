@@ -1,4 +1,4 @@
-# T3 OS for the M4 Mac mini
+# T3 OS for Apple Silicon Macs
 
 This is a public, open-source port in progress. Read [CONTRIBUTING.md](CONTRIBUTING.md)
 before editing. Check for existing work and keep each change focused. Preserve the MIT
@@ -6,8 +6,7 @@ notice, AMD64 behavior and the pinned baseline. Leave `VERSION` to releases.
 
 ## Scope
 
-- Work on `port/arm64-bootstrap` or a branch based on it. Keep `main` aligned with
-  upstream. Fetch from `upstream` and push only to the intended fork.
+- Base changes on this fork’s `main`. Keep the upstream history intact and push only to the intended fork.
 - The first target is the agent environment in an existing Ubuntu 26.04 ARM64 VM.
   Native M4 boot requires separate explicit approval and the owner physically
   present at the Mac. Never infer native support from VM results.

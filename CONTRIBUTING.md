@@ -1,4 +1,4 @@
-# Contributing to the M4 Mac mini port
+# Contributing to the Apple Silicon port
 
 This port is a work in progress. The first milestone is getting the T3 OS agent
 environment running in an Ubuntu ARM64 VM. A reproducible failure or a test of
@@ -24,7 +24,7 @@ the commit where an old issue stopped reproducing.
 
 ## Pull requests
 
-Target `port/arm64-bootstrap` in this fork. Use a short, plain title such as
+Target `main` in this fork. Use a short, plain title such as
 `fix(doctor): report a missing tool in the guest`. Solve one problem per PR,
 including the tests and documentation it needs. Leave unrelated cleanup for another PR.
 
