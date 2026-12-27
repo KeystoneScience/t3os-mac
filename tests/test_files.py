@@ -68,8 +68,8 @@ class FileTests(unittest.TestCase):
         repo, owners = STICK.parent, {}
         for path in repo.rglob("*"):
             name = path.relative_to(repo)
-            if path.is_file() and not {".git", ".cache", "__pycache__"} & set(name.parts):
-                found = re.findall(r"github(?:usercontent)?\.com[/:](?:repos/)?([\w-]+)/t3os\b", path.read_text(errors="ignore"))
+            if path.is_file() and not {".git", ".cache", ".local", "__pycache__"} & set(name.parts):
+                found = re.findall(r"github(?:usercontent)?\.com[/:](?:repos/)?([\w-]+)/t3os(?![\w-])", path.read_text(errors="ignore"))
                 if found:
                     owners[str(name)] = set(found)
         self.assertEqual({name: who for name, who in owners.items() if who != {"pingdotgg"}}, {})

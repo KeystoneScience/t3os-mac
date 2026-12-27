@@ -295,16 +295,20 @@ class FeedbackTests(CommandTests):
 
     @mock.patch.object(socket, "gethostname", lambda: "test-host")
     def test_a_log_keeps_its_lines_and_loses_what_is_private(self):
-        host = socket.gethostname()
-        log = (f"$ systemctl --user status t3os-spaced\r\n\x1b[31m● failed\x1b[0m\n\tDec 21 02:34:02 {host} python3[812]: "
-               f"open /home/octocat/Code/secret/a.py\n\n\n\nWi-Fi: Attic Net\n```\nInvalid geometry\n")
-        with mock.patch.object(sys, "stdin", io.StringIO(log)):
-            code, out = self.run_command("feedback", "bug", "--area", "screens", "--expected", "x", "--actual", "-", stdin=log)
-        self.assertEqual(code, 0, out)
-        actual = t3os.read_drafts()[0]["report"]["actual"]
-        self.assertEqual(actual, "$ systemctl --user status t3os-spaced\n● failed\n    Dec 21 02:34:02 box python3[812]: "
-                                 "open ~/Code/[redacted]\n\nWi-Fi: [redacted]\n```\nInvalid geometry")
-        self.assertIn(f"````text\n{actual}\n````", out)
+        log = ("$ systemctl --user status t3os-spaced\r\n\x1b[31m● failed\x1b[0m\n"
+               "\tDec 21 02:34:02 {host} python3[812]: "
+               "open /home/octocat/Code/secret/a.py\n\n\n\nWi-Fi: Attic Net\n```\nInvalid geometry\n")
+        expected = ("$ systemctl --user status t3os-spaced\n● failed\n    Dec 21 02:34:02 {host} python3[812]: "
+                    "open ~/Code/[redacted]\n\nWi-Fi: [redacted]\n```\nInvalid geometry")
+        for host, masked in (("attic-pc", "box"), ("192.0.2.7", "IP")):
+            with self.subTest(host=host), mock.patch.object(socket, "gethostname", return_value=host), \
+                    mock.patch.object(t3os, "DRAFTS", self.tmp / host):
+                code, out = self.run_command("feedback", "bug", "--area", "screens", "--expected", "x",
+                                             "--actual", "-", stdin=log.format(host=host))
+                self.assertEqual(code, 0, out)
+                actual = t3os.read_drafts()[0]["report"]["actual"]
+                self.assertEqual(actual, expected.format(host=masked))
+                self.assertIn(f"````text\n{actual}\n````", out)
 
     def test_a_log_that_is_cut_in_the_middle_of_a_character_still_makes_a_draft(self):
         log = "● t3os-spaced.service\nfailed ●\n".encode()[1:-2]

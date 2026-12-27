@@ -1,0 +1,24 @@
+name: Port proposal
+description: Agree on a small piece of the M4 port before writing code.
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What is blocked?
+      description: Identify the affected environment and link any related work. Omit private details.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: What is the smallest change that would help?
+      description: Explain how it fits the port and what should stay unchanged.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: How would we verify it?
+      description: Distinguish checks possible in a guest from anything that needs real hardware.
+    validations:
+      required: true

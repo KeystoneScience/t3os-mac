@@ -20,6 +20,8 @@ desktop.sh registers it for each agent:
 """
 
 import base64
+from contextlib import ExitStack
+import fcntl
 import json
 import os
 import re
@@ -30,8 +32,11 @@ import sys
 import threading
 import time
 
-SHARED_DISPLAY = os.environ.get("T3OS_DISPLAY")
-SPACES = "/tmp/t3os-spaces"
+GUEST = os.environ.get("T3OS_GUEST_ROOT")
+if GUEST:
+    sys.dont_write_bytecode = True
+SHARED_DISPLAY = None if GUEST else os.environ.get("T3OS_DISPLAY")
+SPACES = os.environ["T3OS_SPACES"] if GUEST else "/tmp/t3os-spaces"
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 SCROLL = {"up": "4", "down": "5", "left": "6", "right": "7"}
 KEYS_WAIT = 0.2  # seconds an app needs to read its keys before and after a change of the keyboard
@@ -45,14 +50,16 @@ and should then use the private DISPLAY. Check it before starting the app.
 To keep a GUI app open after its shell command ends, start it
 with `setsid -f` or the launch tool. The screen and its apps stop 30
 minutes after the session ends."""
+if GUEST:
+    SCREENS = """Your private screen closes with the session. Call screen_info before launching
+GUI apps. Shells need both DISPLAY and XAUTHORITY. Use screenshot to see the screen."""
 
 SHARED = """Your desktop tools use the shared screen DISPLAY={d}. Other sessions and
 people can use it too."""
 
 space: dict = {}  # n, display, port once this session has a screen
 lock = threading.Lock()  # tools can run in parallel; they share one space
-mouse_lock = threading.Lock()  # a click during a drag would release the button
-type_lock = threading.Lock()  # two texts at once would take each other's spare keys
+input_lock = threading.Lock()
 notices: list[str] = []  # told to the agent once, in the next tool result
 session = {"key": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}  # Codex: set from each call
 
@@ -68,15 +75,12 @@ def daemon(msg: dict, retry: bool = True) -> dict:
     """Sends one request on this session's daemon connection. Opens it and
     creates the space on first use. Call with lock held."""
     if "conn" not in space:
-        # Every account can write to /tmp. Whoever owns this folder owns the socket in
-        # it, gets this session's commands, and chooses the screen that it uses.
         try:
-            owner = os.lstat(SPACES)
-        except OSError:
-            owner = None  # no service yet: the connection below says so
-        if owner and (not stat.S_ISDIR(owner.st_mode) or owner.st_uid != os.getuid()):
-            raise RuntimeError(f"{SPACES} does not belong to this user. Remove it (sudo rm -rf {SPACES}), "
-                               "then run: systemctl --user restart t3os-spaced")
+            folder = os.lstat(SPACES)
+        except OSError as error:
+            raise RuntimeError(f"the screen service does not answer ({error})") from None
+        if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.getuid():
+            raise RuntimeError("The screen directory does not belong to this user or is a link.")
         conn = socket.socket(socket.AF_UNIX)
         try:
             conn.connect(f"{SPACES}/ctl.sock")
@@ -136,16 +140,12 @@ def answers(path: str) -> bool:
     return True
 
 
-def folder() -> str:
-    """The session's working directory, or / while it does not exist. Not the home folder:
-    a command with a relative path must not change a file there."""
+def working_directory() -> str:
     try:
         return os.getcwd()
     except FileNotFoundError:
-        # The agent removed its worktree, or left a branch and came back. Then there is a new
-        # folder with the same path, but this process is still in the old one.
         path = os.readlink("/proc/self/cwd").removesuffix(" (deleted)")
-        return path if os.path.isdir(path) else "/"
+        return path if os.path.realpath(path) == path and os.path.isdir(path) else "/"
 
 
 def display() -> str:
@@ -154,15 +154,19 @@ def display() -> str:
         return SHARED_DISPLAY
     with lock:
         old = space.get("display")
-        if old and (not owned() or not answers(f"/tmp/.X11-unix/X{100 + space['n']}")):
-            # The daemon restarted, or the screen's X server died. Dropping the
-            # connection deletes what is left of it; make a new one.
+        if old and not owned():
             drop()
+        elif old and not answers(f"/tmp/.X11-unix/X{100 + space['n']}"):
+            try:
+                if GUEST:
+                    daemon({"op": "release"})
+            finally:
+                drop()
         if "display" not in space:
-            with open(f"/proc/{os.getppid()}/comm") as f:
+            with open(f"/proc/{os.getppid()}/comm", errors="replace") as f:
                 agent = f.read().strip()
             space.update(daemon({"op": "create", "key": session["key"],
-                                 "label": f"{agent.capitalize()} · {os.path.basename(folder()) or '/'}"}))
+                                 "label": f"{agent.capitalize()} · {os.path.basename(working_directory()) or '/'}"}))
             if old:
                 notices.append(f"Your old screen is gone. You now have a new empty screen, "
                                f"DISPLAY={space['display']}. Start your apps again on "
@@ -185,13 +189,24 @@ def told(text: str = "ok") -> str:
     return "\n".join([text, *extra])
 
 
-def run(*args: str, timeout: float = 30) -> bytes:
+def screen_env(d: str) -> dict:
+    env = {**os.environ, "DISPLAY": d}
+    if GUEST:
+        with lock:
+            if space.get("display") != d:
+                raise RuntimeError("Screen changed. Call screen_info again.")
+            env["XAUTHORITY"] = space["authority"]
+    return env
+
+
+def run(*args: str, timeout: float = 30, env: dict | None = None) -> bytes:
     """Runs a command on this session's screen and returns its stdout."""
-    out = subprocess.run(args, env={**os.environ, "DISPLAY": display()}, capture_output=True, timeout=timeout)
+    if env is None:
+        env = screen_env(display())
+    out = subprocess.run(args, env=env, capture_output=True, timeout=timeout)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.decode(errors="replace").strip() or f"{args[0]} failed")
-    # xdotool warns on both press and release but exits 0 and sends the other keys.
-    if args[:2] == ("xdotool", "key") and b"No such key name" in out.stderr:
+    if len(args) > 1 and args[1] == "key" and b"No such key name" in out.stderr:
         warnings = dict.fromkeys(out.stderr.decode(errors="replace").splitlines())
         raise RuntimeError(told("\n".join(warnings) + "\nOther keys may have been pressed."))
     return out.stdout
@@ -209,12 +224,12 @@ def spawn(args: list[str]) -> str:
     display()
     with lock:
         unit = f"t3os-space-{space['n']}-{os.urandom(4).hex()}.service"
-        daemon({"op": "run", "argv": args, "cwd": folder(), "unit": unit})
+        daemon({"op": "run", "argv": args, "cwd": working_directory(), "unit": unit})
     return unit
 
 
 def xprop(d: str, *args: str) -> str | None:
-    out = subprocess.run(["xprop", *args], env={**os.environ, "DISPLAY": d}, capture_output=True,
+    out = subprocess.run(["xprop", *args], env=screen_env(d), capture_output=True,
                          text=True, timeout=10)
     return out.stdout if out.returncode == 0 else None
 
@@ -224,7 +239,7 @@ def app_windows(d: str, first_only: bool = False) -> list[str] | None:
     without the tint2 top bar. None if the window manager is not up yet.
     Windows that close during the scan are skipped. first_only stops at the
     first app window."""
-    env = {**os.environ, "DISPLAY": d}
+    env = screen_env(d)
     out = xprop(d, "-root", "_NET_CLIENT_LIST")
     if out is None:
         raise RuntimeError(f"cannot read windows on {d}")
@@ -237,11 +252,10 @@ def app_windows(d: str, first_only: bool = False) -> list[str] | None:
             continue
         if first_only:
             return [wid]
-        name = subprocess.run(["xdotool", "getwindowname", wid], env=env, capture_output=True, text=True,
-                              errors="replace", timeout=5)
-        # xdotool getwindowgeometry adds the title bar and border to the position twice.
-        geo = subprocess.run(["xwininfo", "-id", wid], env=env, capture_output=True, text=True,
-                             errors="replace", timeout=5)
+        name = subprocess.run(["xdotool", "getwindowname", wid], env=env, capture_output=True,
+                              text=True, errors="replace", timeout=5)
+        geo = subprocess.run(["xwininfo", "-id", wid], env={**env, "LC_ALL": "C"}, capture_output=True,
+                             text=True, errors="replace", timeout=5)
         if name.returncode != 0 or geo.returncode != 0:
             continue
         place = re.findall(r"^  (?:Absolute upper-left [XY]|Width|Height): +(-?\d+)$", geo.stdout, re.M)
@@ -274,10 +288,12 @@ def tool(fn):
 
 
 def check_screen(d: str, kind: str) -> None:
+    timeout = 2 if GUEST else 30
+    options = {"env": screen_env(d)} if GUEST else {}
     try:
-        probe = subprocess.run(["xdpyinfo", "-display", d], capture_output=True, timeout=30)
+        probe = subprocess.run(["xdpyinfo", "-display", d], capture_output=True, timeout=timeout, **options)
     except subprocess.TimeoutExpired:
-        raise RuntimeError(f"{kind.capitalize()} screen {d} did not answer X11 within 30 seconds.") from None
+        raise RuntimeError(f"{kind.capitalize()} screen {d} did not answer X11 within {timeout} seconds.") from None
     if probe.returncode:
         raise RuntimeError(f"Cannot connect to {kind} screen {d}.")
 
@@ -301,8 +317,14 @@ def screen_info() -> str:
         check_screen(SHARED_DISPLAY, "shared")
         return f"Shared screen DISPLAY={SHARED_DISPLAY}."
     s = current()
-    d, host, port = s["display"], os.uname().nodename, s["port"]
+    d = s["display"]
     check_screen(d, "private")
+    if GUEST:
+        target = "M4" if os.path.isfile(os.path.join(GUEST, "M4")) else "guest"
+        return told(f"Private {target} screen {s['n']}, DISPLAY={d}. The shell hook sets DISPLAY and "
+                    "XAUTHORITY together. If either is missing, use launch. Use screenshot to view it. "
+                    "This screen has no network listener and closes with the session.")
+    host, port = os.uname().nodename, s["port"]
     shell = f'Run `echo "$DISPLAY"` in the next shell. If it differs, prefix GUI commands with DISPLAY={d}.'
     if shared_on_tailnet(port):
         watch = f"To watch: vnc://{host}:{port} on the tailnet (without one, SSH tunnel to port {port})"
@@ -337,25 +359,109 @@ def screenshot():
     return [image, note] if note else image
 
 
-def mouse(x: int, y: int, *args: str) -> str:
-    with mouse_lock:
-        run("xdotool", "mousemove", str(x), str(y), *args)
+def key_batches(text: str, limit: int):
+    start, names = 0, {}
+    for index, char in enumerate(text):
+        if char <= "\x9f" or char in names:
+            continue
+        if len(names) == limit:
+            yield text[start:index], names.values()
+            start, names = index, {}
+        names[char] = f"U{ord(char):04X}"
+    yield text[start:], names.values()
+
+
+def type_keys(text: str, command, shared: bool) -> None:
+    def type_part(part):
+        command("xdotool", "type", "--delay", "12", "--", part, timeout=30 + len(part) / 30)
+
+    if shared or text.isascii():
+        type_part(text)
+        return
+
+    spare = re.findall(r"^keycode +(\d+) =[ \t]*$", command("xmodmap", "-pke").decode(), re.M)
+    if not spare:
+        raise RuntimeError("This screen has no spare keys for characters outside ASCII.")
+
+    def set_keys(names, restore=False):
+        edits = [arg for code, name in zip(spare, names) for arg in ("-e", f"keycode {code} = {name}")]
+        command("xmodmap", *edits, restore=restore)
+
+    used = 0
+    try:
+        for part, names in key_batches(text, len(spare)):
+            if names:
+                used = max(used, len(names))
+                set_keys(names)
+                time.sleep(KEYS_WAIT)
+            type_part(part)
+            time.sleep(KEYS_WAIT)
+    finally:
+        if used:
+            set_keys([""] * used, restore=True)
+
+
+def keycodes(args, command):
+    names = re.compile(r"\b(?:F[0-9]+|KP_(?:Add|Subtract|Multiply|Divide))\b")
+    if not any(map(names.search, args)):
+        return args
+    keymap = command("xmodmap", "-pke").decode()
+    codes = {name: code for code, name in re.findall(r"^keycode +(\d+) = ([^\s]+)", keymap, re.M)}
+    return tuple(names.sub(lambda m: codes.get(m[0], m[0]), arg) for arg in args)
+
+
+def send_input(action: str, *args: str, env: dict | None = None) -> str:
+    from_cli = env is not None
+    with input_lock, ExitStack() as stack:
+        if GUEST and env is None:
+            env = screen_env(display())
+        if env is not None and action == "type" and not args[0].isascii():
+            env = {**env, "LC_ALL": "C.UTF-8"}
+        if GUEST or from_cli:
+            cookie = stack.enter_context(open(env["XAUTHORITY"], "rb"))
+            try:
+                fcntl.flock(cookie, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("Screen input is busy. Try again.") from None
+        deadline = time.monotonic() + 15 if from_cli else None
+
+        def command(program, *parts, timeout=30, restore=False):
+            if deadline is not None:
+                program = "/usr/bin/" + program
+                timeout = 2 if restore else deadline - time.monotonic()
+                if timeout <= 0:
+                    raise RuntimeError("Screen input timed out.")
+            if env is None:
+                return run(program, *parts, **({"timeout": timeout} if timeout != 30 else {}))
+            return run(program, *parts, env=env, timeout=timeout)
+
+        if action == "type":
+            type_keys(args[0], command, shared=bool(SHARED_DISPLAY and not from_cli))
+        else:
+            if action == "key":
+                args = keycodes(args, command)
+            command("xdotool", action, *args)
+            if "click" in args and action == "mousemove" and args[-1] in BUTTONS.values():
+                helper = os.path.join(os.path.dirname(__file__), "wait_button.py")
+                try:
+                    if GUEST or from_cli:
+                        command("python3", "-IB", helper, args[-1], timeout=15)
+                    else:
+                        command(sys.executable, "-IS", helper, args[-1], timeout=15)
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("The click did not arrive within 15 seconds. Check focus before typing.") from None
     return told()
+
+
+def mouse(x: int, y: int, *args: str) -> str:
+    return send_input("mousemove", str(x), str(y), *args)
 
 
 @tool
 def click(x: int, y: int, button: str = "left", count: int = 1) -> str:
     """Move the mouse to (x, y) and click. button: left, middle, or right.
     count: 2 gives a double click."""
-    reply = mouse(x, y, "click", "--repeat", str(count), BUTTONS[button])
-    # Openbox can hold the click back while the app already gets keys. Xlib exits if the
-    # screen goes away, so it runs in a process of its own.
-    try:
-        run(sys.executable, "-IS", os.path.join(os.path.dirname(__file__), "wait_button.py"),
-            BUTTONS[button], timeout=15)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("The click did not arrive within 15 seconds. Check the focus before you type.") from None
-    return told(reply)  # the check makes a new screen if this one died
+    return mouse(x, y, "click", "--repeat", str(count), BUTTONS[button])
 
 
 @tool
@@ -367,85 +473,28 @@ def move(x: int, y: int) -> str:
 @tool
 def drag(x1: int, y1: int, x2: int, y2: int) -> str:
     """Drag with the left button from (x1, y1) to (x2, y2)."""
-    # Openbox starts the drag on the first motion. Give it a second one to move the window.
-    # A drop on a page in Chrome needs three motions over the target. abs() keeps them on screen.
-    end = [arg for x in (abs(x2 - 2), abs(x2 - 1), x2) for arg in ("mousemove", str(x), str(y2), "sleep", "0.02")]
+    step = 1 if x2 < 2 else -1
+    targets = (x2 + 2 * step, x2 + step, x2)
+    moves = [part for x in targets for part in ("mousemove", str(x), str(y2), "sleep", "0.02")]
     return mouse(x1, y1, "mousedown", "1", "sleep", "0.02",
                  "mousemove", str((x1 + x2) // 2), str((y1 + y2) // 2), "sleep", "0.02",
-                 *end, "mouseup", "1")
-
-
-def type_keys(text: str) -> None:
-    # It types about 140 characters per second. Leave room for a busy box.
-    run("xdotool", "type", "--delay", "12", "--", text, timeout=30 + len(text) / 30)
-
-
-def set_keys(codes: list[str], names: list[str]) -> None:
-    """Puts each key name on a keycode. An empty name frees the keycode."""
-    run("xmodmap", *[a for code, name in zip(codes, names) for a in ("-e", f"keycode {code} = {name}")])
-
-
-def type_with_spare_keys(text: str) -> None:
-    # xdotool puts a character that has no key on a spare key, and takes it off
-    # again right after the press. An app that reads the key later loses the
-    # character. So put them on spare keys before typing, and leave them there
-    # until the app is done. Type in parts if there are more than spare keys.
-    spare = re.findall(r"^keycode +(\d+) =\s*$", run("xmodmap", "-pke").decode(), re.M)
-    if not spare:
-        raise RuntimeError("this screen has no spare keys for characters outside ASCII")
-    used = 0
-    try:
-        while text:
-            extra = list(dict.fromkeys(c for c in text if c > "\x9f"))
-            end = text.index(extra[len(spare)]) if len(extra) > len(spare) else len(text)
-            used = max(used, min(len(extra), len(spare)))
-            set_keys(spare, [f"U{ord(c):04X}" for c in extra[:len(spare)]])
-            time.sleep(KEYS_WAIT)
-            type_keys(text[:end])
-            time.sleep(KEYS_WAIT)
-            text = text[end:]
-    finally:
-        set_keys(spare, [""] * used)  # Openbox is busy for a while after each key, also an unused one
+                 *moves, "mouseup", "1")
 
 
 @tool
 def type_text(text: str) -> str:
-    """Type text into the window that has focus. A line break presses Return,
-    so it can send a form."""
-    # xdotool types "\n" as Linefeed, which GTK ignores, and "\r" as Return.
+    """Type text into the focused window. Line breaks press Return and can submit forms."""
     text = text.replace("\r\n", "\n").replace("\n", "\r")
-    with type_lock:
-        # A session that ends in the middle of a text does not free the spare keys. On a
-        # private screen that is fine, but a shared screen would never get them back.
-        if text.isascii() or SHARED_DISPLAY:
-            type_keys(text)
-        else:
-            type_with_spare_keys(text)
-    return told()
-
-
-def without_alt(keys: str) -> str:
-    """Replaces the key names that xdotool sends with Alt by their keycodes. The
-    keyboard map says that Alt+F5 gives F5 too. The xdotool in Ubuntu reads
-    that as "F5 needs Alt"."""
-    names = r"\b(?:F\d+|KP_(?:Add|Divide|Multiply|Subtract))\b"
-    if not re.search(names, keys):
-        return keys
-    keymap = run("xmodmap", "-pke").decode()
-
-    def keycode(name: re.Match) -> str:
-        found = re.search(rf"^keycode +(\d+) = {name[0]}\b", keymap, re.M)
-        return found[1] if found else name[0]
-
-    return re.sub(names, keycode, keys)
+    return send_input("type", text)
 
 
 @tool
 def key(keys: str) -> str:
     """Press keys. Use xdotool syntax. Examples: "Return", "ctrl+l", "alt+Tab".
     For keys in order, use "ctrl+a BackSpace"."""
-    run("xdotool", "key", "--", *without_alt(keys).split())
-    return told()
+    if not keys.strip():
+        raise ValueError("Expected a key or chord.")
+    return send_input("key", "--", *keys.split())
 
 
 @tool
@@ -465,8 +514,15 @@ def windows() -> str:
 
 @tool
 def open_url(url: str) -> str:
-    """Open a URL in a new Google Chrome window on this screen. Each screen
-    has its own new Chrome profile."""
+    """Open a URL in a new browser window on this screen. PC screens have
+    separate Chrome profiles. Guest screens use disposable Chrome or WebKit profiles."""
+    if GUEST:
+        from guest_browser import engine, web_url
+        if not web_url(url):
+            raise ValueError("The guest browser accepts only HTTP and HTTPS URLs")
+        browser = engine()
+        spawn(["/usr/bin/env", "T3OS_BROWSER=" + browser.lower(), f"{GUEST}/bin/t3os-browser", url])
+        return told(f"Opened a private {browser} window. Wait for it to load, then take a screenshot.")
     s = {} if SHARED_DISPLAY else current()
     profile = [f"--user-data-dir={os.path.expanduser('~')}/.cache/t3os/spaces/{s['n']}/chrome"] if s else []
     spawn([*CHROME, *profile, "--new-window", url])
@@ -476,10 +532,10 @@ def open_url(url: str) -> str:
 @tool
 def launch(command: str) -> str:
     """Start a GUI program on this screen. Examples: "xterm", an AppImage path,
-    "pnpm dev:desktop". It runs in a login shell in your working directory.
+    "pnpm dev:desktop". It runs in Bash in your working directory.
     This tool does not wait for it. On a private screen, output goes to the
     journal. The reply then names the unit."""
-    unit = spawn(["bash", "-lc", command])
+    unit = spawn(["bash", "-c" if GUEST else "-lc", command])
     return told(f"started. Read output with: journalctl --user -u {unit}" if unit else "started")
 
 

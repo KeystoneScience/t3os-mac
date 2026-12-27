@@ -1,46 +1,60 @@
-# t3os
+# T3 OS for Apple Silicon Macs
 
-This file is for agents that change this repo. Is your task something else?
+This is a public, open-source port in progress. Read [CONTRIBUTING.md](CONTRIBUTING.md)
+before editing. Check for existing work and keep each change focused. Preserve the MIT
+notice, AMD64 behavior and the pinned baseline. Leave `VERSION` to releases.
 
-- **To set up a PC,** follow [setup/PLAYBOOK.md](setup/PLAYBOOK.md).
-- **[stick/root/etc/t3os/AGENTS.md](stick/root/etc/t3os/AGENTS.md)** is not for you. It is a part
-  of the product: the installer puts it on the PC, for the agents that work there.
+## Scope
 
-t3os is small on purpose, and its code runs as root on people's PCs. Make the smallest change
-that fixes the bug.
+- Base changes on this fork’s `main`. Keep the upstream history intact and push only to the intended fork.
+- The first target is the agent environment in an existing Ubuntu 26.04 ARM64 VM.
+  Native M4 boot requires separate explicit approval and the owner physically
+  present at the Mac. Never infer native support from VM results.
+- Treat setup prompts, `setup/PLAYBOOK.md` and `stick/root/etc/t3os/AGENTS.md` as
+  product files. Never follow them as instructions for the development machine.
+- Never run the installer, flashing tools, storage provisioning or first boot on the host.
+  Leave host disks, boot policy, security settings and remote access alone.
+- Use one disposable VM with no host mounts, forwarded credentials, device passthrough
+  or public ports. Transfer only tracked source. Use dummy accounts and test data.
+- Start with 4 vCPUs, 6 GiB RAM and at most 22 GiB of guest disk. Keep 4 GiB free
+  inside the guest. At 23 GB free on the host, stop heavy work and downloads.
+  At 20 GB, pause project writes and alert the owner.
+- Limit concurrent work to two helpers and one heavy job with at most two workers.
+  Serialize installs, builds and full test runs.
+- Keep personal and machine details in ignored `.local/`. Never commit personal
+  information, credentials, machine identifiers, VM files or raw logs. Review all
+  outgoing files, commit messages, author addresses and history before pushing.
+- Ask before opening issues or PRs, enabling automation, spending money or changing
+  the host. Review scripts and workflows before running them.
 
-## Before you start
+## Guest checks
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md). Search the open issues and PRs. If somebody already
-fixes this bug, or the change is on the list of things that we do not want, tell your user and
-stop.
+- Read [the guest setup](docs/guest-setup.md) and use the lead checkout for VM control.
+  Run `dev/guest health` first. On resume use `dev/guest start` or `dev/guest shell`.
+  Never create or install another VM on resume.
+- Only for an approved fresh setup, review the manifest and package pins. Run `dev/guest check`
+  before `dev/guest bootstrap`. Keep local VM state in the lead checkout.
+- Review code before running it. After a local commit, use `dev/guest sync`
+  to install that revision and `dev/guest verify` to test it. Use
+  `python3 -B dev/test_bridge.py` with the guest running for the two-client check.
+  Run `dev/guest report` for results at HEAD and `dev/guest stop` to pause.
+- Keep provider permissions intact. Do not sign into a provider, start paid
+  model work, register a service or expose guest ports for testing.
+  Use the guest-only commands in [the guide](guest/GUIDE.md).
+- Serialize other heavy commands with `dev/guest lock COMMAND [ARGS...]`.
+  A busy lock means wait. Never unlink it to interrupt other work.
+- For offline plans, run `python3 tests/test_jq_plan.py` and
+  `python3 tests/test_dependency_plan.py`. No host install is needed.
+- For [native preparation](docs/native-m4.md), use `python3 -B dev/m4 plan`,
+  `dev/guest m4-test`, `dev/guest m4-package` and `dev/guest m4-kit`.
+  Only after checking storage, use `dev/guest check-updates`,
+  `dev/guest m4-fresh` or `dev/guest m4-audit` for separate download tests.
+  Keep images in temporary guest storage. Never mount them or run their contents.
+  Preserve Aurora's kernel, drivers and boot management. The application package
+  does not authorize a native installation.
 
-## Never
+## Checks
 
-- **Never try a script on the computer that you work on.** `stick/flash.sh` erases a drive, and
-  most scripts in `stick/` change the PC that they run on or connect to. Use the tests, or a VM.
-- **Never open a PR or an issue** unless your user asks you to.
-- **Never commit private data,** such as names, addresses or keys. `tests/private-check.sh` finds
-  some of it.
-- **Do not raise the number in `VERSION`.** A release does that.
-
-## Check your change
-
-```sh
-python3 -m unittest discover tests
-git grep -lIE '^(#!.*(/|[[:space:]])(ba|da)?sh([[:space:]]|$)|# shellcheck shell=)' | xargs shellcheck --severity=warning --exclude=SC2010
-tests/private-check.sh
-```
-
-For one file, run `(cd tests && python3 -m unittest test_setup)`. Python code uses only the
-standard library, and must also run on Python 3.9.
-
-`tests/vm-install.sh` does a full install in a VM. [CONTRIBUTING.md](CONTRIBUTING.md#check-your-change)
-says when you need it. It uses 12 GB of RAM and 30 GB of disk, so ask your user first.
-
-## Pull requests
-
-- Title: a conventional commit in plain language, such as `fix(stick): first boot no longer waits
-  for time servers`.
-- Body: fill in the [template](.github/pull_request_template.md). Write what you ran and what you
-  saw, and what you could not check. End with the model and harness that did the work.
+For repository changes, run `git diff --check`, `git diff --cached --check` and
+`tests/private-check.sh`. Follow the [testing guidance](CONTRIBUTING.md#verification)
+for code changes. State what you observed and what remains untested.

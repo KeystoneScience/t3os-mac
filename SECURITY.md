@@ -1,7 +1,10 @@
 # Security
 
-Report a problem in private: [open a security report](https://github.com/pingdotgg/t3os/security/advisories/new).
-Please do not open a public issue for it. Only the newest release gets fixes.
+Keep vulnerabilities out of public issues and pull requests. For a problem specific to
+this port, ask the maintainer for a private contact channel without disclosing details.
+For a problem in T3 OS itself, use [upstream private reporting](https://github.com/pingdotgg/t3os/security/advisories/new).
+
+The port has no supported release yet. The following describes the original PC system.
 
 ## What t3os promises
 

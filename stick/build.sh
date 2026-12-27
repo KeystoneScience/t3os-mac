@@ -244,7 +244,7 @@ cp -R "$here/root/." "$stage/t3os/root/"
 find "$stage/t3os/root" -name .DS_Store -exec rm -f {} +
 cp "$here/early.sh" "$here/late.sh" "$here/screen.sh" "$stage/t3os/"
 # First boot runs this for the dev tools.
-cp "$here/install-linux-user.sh" "$stage/t3os/root/usr/local/share/t3os/"
+cp "$here/install-linux-user.sh" "$here/jq-plan.sh" "$stage/t3os/root/usr/local/share/t3os/"
 # For the `t3os` command: the doctor, and the guide for a PC that is offline.
 guide=$stage/t3os/root/usr/local/share/t3os/guide
 cp "$root/bin/t3os-doctor" "$stage/t3os/root/usr/local/bin/"

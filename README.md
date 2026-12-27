@@ -1,3 +1,40 @@
+# T3OS for Apple Silicon Macs
+
+Run T3 Code, Codex and Claude Code on a Mac dedicated to coding agents. The native ARM64 package targets **Aurora Ubuntu 26.04 Minimal**. It adds persistent terminal workspaces, two independent browser desktops per controller and an optional loopback-only T3 service.
+
+> [!WARNING]
+> **Experimental.** The application passed Ubuntu ARM64 VM tests. Physical Mac boot and native activation remain unverified. This package requires Linux already installed on the Mac. Keep internal macOS for [Recovery](https://github.com/aurora-silicon/aurora-distributions/blob/main/docs/whole-disk.md). Never use the upstream PC disk installer on a Mac.
+
+[Download the Studio prerelease](https://github.com/KeystoneScience/t3os-mac/releases/tag/v0.0.4-studio.1) · [Studio guide](docs/studio.md) · [Validation report](docs/studio-validation.md) · [Try a VM first](docs/guest-setup.md)
+
+**Hardware targets**
+
+| Mac | Board and chip | What has been checked |
+| --- | --- | --- |
+| M4 Max Mac Studio | J575c / T6041 | Signed Aurora image, boot files, update kernel and simulated package install. Agent tools rehearsed in a VM. |
+| Base M4 Mac mini | J773g / T8132 | [Original candidate](docs/native-m4.md) with separate model checks. |
+| Other Macs | — | Native activation refuses unrecognized boards. |
+
+**First check on an existing Aurora Ubuntu installation**
+
+Download the ARM64 kit from the prerelease and verify the archive against the published SHA-256 before extracting it. Review the included checker. From the extracted `t3os-m4-test` directory, run these commands as an ordinary Linux user without sudo.
+
+```sh
+sha256sum -c SHA256SUMS
+python3 -IB check.py
+```
+
+The checker verifies the package, identifies the board and asks APT to simulate installation. Stop if it reports `blocked`. A pass covers prerequisites only. Follow the [Studio guide](docs/studio.md) or [Mac mini guide](docs/native-m4.md) for the next steps. Test with disposable projects first. Browser desktops share a Linux account.
+
+**Build and attribution**
+
+This unofficial fork integrates [T3OS main](https://github.com/pingdotgg/t3os/tree/main) (0.0.8) with [theomilll’s M4 port](https://github.com/theomilll/t3os-m4/pull/2). The downloadable Studio preview and its validation report cover the earlier 0.0.4 build. Aurora supplies the operating system, firmware and drivers. The [MIT license](LICENSE) and original attribution apply. Third-party tools are downloaded separately under their own terms.
+
+For a local build, follow the [isolated guest setup](docs/guest-setup.md), then run `dev/guest studio-test`, `dev/guest studio-audit` and `dev/guest m4-kit`. The audit downloads a 2.88 GB image. See [Contributing](CONTRIBUTING.md) for test guidance.
+
+<details>
+<summary>Original T3 OS documentation for x86 PCs</summary>
+
 <img src="docs/header.svg" alt="t3os" width="100%">
 
 > [!WARNING]
@@ -352,3 +389,5 @@ Ubuntu and a file of packages from Ubuntu, GitHub and Tailscale, which comes wit
 release. Your PC downloads Claude Code, Codex, Chrome and the other tools from
 their makers. Their terms apply to you. Ubuntu is a trademark of Canonical. t3os is
 not made or endorsed by Canonical, Anthropic, OpenAI, Google or Tailscale.
+
+</details>

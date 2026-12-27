@@ -1,118 +1,74 @@
-# Contributing
+# Contributing to the Apple Silicon port
 
-t3os is small on purpose.
+This port is a work in progress. The first milestone is getting the T3 OS agent
+environment running in an Ubuntu ARM64 VM. A reproducible failure or a test of
+someone else's fix is especially useful right now.
 
-We are much more bottlenecked by review capacity than we are creativity, tokens or code. It
-takes more effort to review a PR than it does to create one in the vast majority of cases.
+## Before you start
 
-So who should contribute? People who run t3os and hit a specific bug themselves.
+Search this fork's issues and pull requests. If someone is working on the same
+problem, try their branch and share your results there. Link duplicates and mention
+the commit where an old issue stopped reproducing.
 
-Things we are explicitly NOT interested in (and we will close):
+- **Bugs.** Report one problem at a time. Include the commit, host and guest
+  architectures, OS versions, steps, expected result and what actually happened.
+  Remove personal details and secrets. Follow [SECURITY.md](SECURITY.md) for vulnerabilities.
+  For VM tests, review the output of `dev/guest report`. For an existing
+  Aurora system, use the [read-only check](docs/native-m4.md#check-an-existing-aurora-system).
+  Include the relevant JSON if you choose to share it. Keep raw logs private.
+- **Small fixes.** An obvious bug or incorrect instruction can go straight to a PR.
+  For a larger fix, link a report that demonstrates the problem.
+- **New work.** Open a proposal here first and agree on scope with a maintainer.
+  Explain what the user needs and the smallest test that would prove it works.
+  Avoid unrelated features, extra setup steps and parallel ways to do the same job.
 
-- New features, also the ones under [Not solved yet](docs/why.md#not-solved-yet)
-- Support for hardware that Ubuntu does not support
-- A second way to do the same thing
-- Anything that an agent can do or explain by itself
-- Anything that makes the setup longer
+## Pull requests
 
-In case we haven't made this clear: The reason to contribute is fixing bugs. If you want
-anything from the list above, ask first in
-[Ideas discussions](https://github.com/pingdotgg/t3os/discussions/categories/ideas). You are
-free to fork.
+Target `main` in this fork. Use a short, plain title such as
+`fix(doctor): report a missing tool in the guest`. Solve one problem per PR,
+including the tests and documentation it needs. Leave unrelated cleanup for another PR.
 
-## The best way to help
+Keep at most three PRs open, including drafts. Resolve conflicts promptly. If a PR
+closes, address the feedback on that thread or link it from a focused replacement.
+Avoid repeated pings and automated submissions.
 
-**Bug reports are the best help.** Use the
-[issue form](https://github.com/pingdotgg/t3os/issues/new/choose), and say which PC you have.
-If we ask for more information and get no reply in 7 days, the issue is closed.
+Changes to installation, storage, networking, privileges, updates or `stick/root`
+need maintainer review. Keep the existing AMD64 path working. Do not relax an
+installer guard to get an ARM64 test to pass.
 
-An agent on the PC can also send `t3os feedback`. That is private and anonymous, so we cannot
-answer it. Open an issue if you want an answer.
+## Verification
 
-Then help us find things we can close.
+Describe how you reproduced the problem, the commands you ran, what changed and
+what you could not verify. Include sanitized before and after captures for UI
+changes, or a short clip for timing issues. Attach evidence to the PR only.
 
-- **Duplicates.** Comment with a link to the original issue or PR.
-- **Fixed bugs.** If an open issue no longer happens on the newest release, say so and give the
-  version.
-- **Dead PRs.** If a PR is superseded or abandoned, link what replaced it.
-
-A +1 on an existing PR is ALWAYS better than another PR. Search the open PRs before you start.
-If one covers your bug, react to it, test it, and comment with what you saw.
-
-## Rules for a PR
-
-These rules apply to every PR from outside the team, drafts included. A PR that follows the
-rules can still be closed. We do not owe a review or a merge.
-
-### Fix a bug
-
-A PR must fix a bug. A crash, a regression, a real performance problem, and wrong docs are bugs.
-A change to how t3os behaves is a feature, even when the PR calls it a fix.
-
-A small fix for an obvious bug needs no issue. For a larger fix, link the issue that shows the
-bug. A maintainer can ask you to open a PR that is not a bug fix. Link the request.
-
-### One problem per PR
-
-Fix one problem. Include every change that fix needs, also the tests and the docs. Cleanup,
-refactors, and a second fix go in their own PRs.
-
-### Show that it works
-
-Say how you found the bug, how you checked the fix, and what you saw. "Tests pass" is not
-evidence. Upload screenshots to the PR. Do not commit them.
-
-### The system on the PC
-
-Agents install the newest release as root on people's PCs. So a change to the system there is
-Theo's call: `stick/root`, the installer, storage, the firewall, SSH, `sudo` and updates.
-
-It also needs proof from a real PC, or from a VM with `tests/vm-install.sh`. Say which one, what
-you ran, and what you saw. If you could not run it, say so.
-
-### Models we do not accept
-
-The same ones as in [T3 Code](https://github.com/pingdotgg/t3code/blob/main/CONTRIBUTING.md#models).
-We use only the model the PR names.
-
-<a id="open-pr-limit"></a>
-
-### 3 open PRs per person
-
-You can have 3 open PRs. A fourth is closed when you open it. Get one merged or closed, then
-open it again as a new PR.
-
-Vouched contributors in [.github/VOUCHED.td](.github/VOUCHED.td) are exempt.
-
-## Bans
-
-- If we decide that you spam us with automation, you will be banned.
-- If you make our lives harder as reviewers and maintainers, you will be banned. Examples are
-  repeated pings, a fight over a closure, and a second account to get around a limit.
-
-## When your PR is closed
-
-Fix the problem and comment on the PR, or open a focused replacement PR that links the old one.
-
-## Check your change
+For repository changes, run these checks and review the staged diff.
 
 ```sh
-python3 -m unittest discover tests
-git grep -lIE '^(#!.*(/|[[:space:]])(ba|da)?sh([[:space:]]|$)|# shellcheck shell=)' | xargs shellcheck --severity=warning --exclude=SC2010
+git diff --check
+git diff --cached --check
 tests/private-check.sh
 ```
 
-A change to what the installer or first boot does needs the full install test,
-`tests/vm-install.sh`. It needs a Linux machine with KVM, 12 GB of free RAM and 30 GB
-of disk, and takes about 20 minutes. If you cannot run it, say so in the PR.
+For code changes, review the relevant scripts first. From a prepared checkout,
+commit locally, run `dev/guest sync`, then `dev/guest verify`. Use
+`python3 -B dev/test_bridge.py` for changes to the local desktop connection.
+For a single test on a temporary copy of committed HEAD, use
+`dev/guest source python3 -B tests/test_guest_browser.py`.
 
-A change to `stick/layer.sh` or to the package lists also needs the test with a layer:
+The broader upstream suite includes installer, image and network tests.
+It requires separate review and an appropriately isolated Linux environment.
+Keep these commands off the Mac and out of the restricted guest workflow.
 
 ```sh
-stick/layer.sh
-T3OS_LAYER=$PWD/stick/.cache/t3os-packages.squashfs tests/vm-install.sh
+python3 -m unittest discover tests
+git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
 ```
 
-The Release workflow builds the layer in the same way, tests it, and publishes that file.
+For architecture changes, show the ARM64 and AMD64 results and what happens on
+an unsupported target. Identify which results came from fixtures or a VM.
+Guest tests cannot establish native boot or driver support. Never run the PC
+installer on your development machine.
 
-`main` can be broken. People install the [newest release](https://github.com/pingdotgg/t3os/releases/latest).
+These guidelines draw on [T3 OS](https://github.com/pingdotgg/t3os/blob/main/CONTRIBUTING.md)
+and [T3 Code](https://github.com/pingdotgg/t3code/blob/main/CONTRIBUTING.md).

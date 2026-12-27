@@ -464,6 +464,24 @@ class SpaceDaemonTests(unittest.TestCase):
         spaces.destroy(second)  # also does what failed for the first
         self.assertEqual(shared, {})
 
+    def test_guest_sweep_skips_nested_agents_and_reused_pids(self):
+        space = self.space
+        processes = {10: ("codex", 1), 11: ("bash", 10), 12: ("app", 11),
+                     13: ("timeout", 1), 14: ("tmux: server", 1), 15: ("app", 14)}
+        def read(path, **kwargs):
+            return io.StringIO(processes[int(path.split("/")[2])][0])
+
+        with mock.patch.object(space, "stat", side_effect=lambda pid: (processes[pid][1], str(pid))), \
+                mock.patch.object(space, "open", read, create=True):
+            self.assertTrue(space.keep_guest_process(12, {10: "10", 12: "12"}))
+            self.assertFalse(space.keep_guest_process(12, {12: "12"}))
+            self.assertTrue(space.keep_guest_process(12, {12: "old"}))
+            self.assertTrue(space.keep_guest_process(13, {13: "13"}))
+            self.assertTrue(space.keep_guest_process(14, {14: "14"}))
+            self.assertFalse(space.keep_guest_process(15, {15: "15"}))
+            processes[11] = ("bash", 12)
+            self.assertTrue(space.keep_guest_process(12, {12: "12"}))
+
     def test_the_daemon_starts_after_a_power_cut_and_forgets_only_its_old_screens(self):
         self.by_key.mkdir()
         (self.by_key / "cut").touch()  # the power went before the text was on the disk
