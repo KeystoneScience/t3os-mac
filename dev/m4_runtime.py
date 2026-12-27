@@ -12,6 +12,7 @@ import tempfile
 
 import guest_artifacts as artifacts
 import install_guest
+from m4_boards import BOARDS, DEFAULT_BOARD
 from m4_elf import check_tree
 from m4_platform import source_version
 
@@ -179,7 +180,9 @@ def select(base, target):
         link.replace(base / "current")
 
 
-def prepare(base, commit, *, tools=None, fetch=False):
+def prepare(base, commit, *, tools=None, fetch=False, board=DEFAULT_BOARD):
+    if board not in BOARDS:
+        raise ValueError("Unsupported Apple board")
     if not ID.fullmatch(commit):
         raise ValueError("Expected a full commit SHA")
     if shutil.disk_usage(base).free < 5 * 2**30:
@@ -198,6 +201,7 @@ def prepare(base, commit, *, tools=None, fetch=False):
         stage.mkdir(mode=0o700)
         install_guest.stage(stage, commit, base=base, link=link, guide=SOURCE / "native/GUIDE.md")
         (stage / "M4").write_text("ubuntu-minimal\n")
+        (stage / "board").write_text(board + "\n")
         shutil.copyfile(artifacts.LOCK, stage / "runtimes.json")
         if modules := playwright(base, fetch):
             if modules.resolve(strict=True) != modules or not (modules / ".bin/playwright").resolve(strict=True).is_relative_to(modules):

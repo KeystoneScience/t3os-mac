@@ -12,6 +12,12 @@ import m4_apt as apt
 
 
 class PackageSimulationTests(unittest.TestCase):
+    def test_unknown_board_rejected_before_download(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported Apple board"):
+            apt.inspect_update(None, None, "kernel", board="unknown")
+        with self.assertRaisesRegex(ValueError, "Unsupported Apple board"):
+            apt.simulate(None, None, None, board="unknown")
+
     def test_kernel_staging_never_runs_scripts_or_follows_archived_links(self):
         def package(*names):
             stream = io.BytesIO()

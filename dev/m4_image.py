@@ -17,6 +17,7 @@ import build_m4
 import guest_artifacts
 import m4_abi
 import m4_apt
+from m4_boards import BOARDS, DEFAULT_BOARD, stage2
 import m4_boot as boot
 import m4_platform
 import m4_release as release
@@ -184,13 +185,17 @@ def stage_library(tree, stage, name):
     return stage / path
 
 
-def inspect(package, work, needs=None):
-    from dissect.btrfs import Btrfs
-    stage = work / "stage"
-    for member in (release.STAGE1, release.MACHO, release.STAGE2, release.CONFINED,
+def stage_esp(package, stage, board):
+    for member in (release.STAGE1, release.MACHO, *stage2(board),
                    "esp/EFI/BOOT/BOOTAA64.EFI", EFI_CONFIG):
         boot.require(package.getinfo(member).file_size <= 32 * MIB, "Unexpected ESP asset size")
         save(stage, member, package.read(member))
+
+
+def inspect(package, work, needs=None, board=DEFAULT_BOARD):
+    from dissect.btrfs import Btrfs
+    stage = work / "stage"
+    stage_esp(package, stage, board)
     boot_image = materialize(package, "boot.img", work)
     subprocess.run(["/usr/sbin/e2fsck", "-fn", boot_image], check=True, timeout=120,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -209,10 +214,10 @@ def inspect(package, work, needs=None):
         if needs:
             m4_abi.verify_loader(lambda name: tree.get(name).link)
             m4_abi.verify_system(needs, lambda name: stage_library(tree, stage, name))
-        for name in ("dtb-abi", "dtb/apple/t8132-j773g.dtb", "modules.dep"):
+        for name in ("dtb-abi", boot.dtb_path(board), "modules.dep"):
             copy_root(tree, stage, f"usr/lib/modules/{kernel}/{name}")
         _, suffix = boot.kernel_release(stage)
-        options = boot.check_kernel(stage, kernel, suffix)
+        options = boot.check_kernel(stage, kernel, suffix, board)
         boot.require(options.get("ARM64_USER4K_EXPERIMENTAL") == "y", "Missing user4k support")
         modules = boot.check_modules(stage, kernel, options)
         for path in modules:
@@ -220,10 +225,10 @@ def inspect(package, work, needs=None):
         entries = check_grub((stage / EFI_CONFIG).read_text(), (stage / "boot/grub/grub.cfg").read_text(),
                              kernel, boot_id, str(fs.uuid))
     root_image.unlink()
-    boot.check_boot(stage)
+    boot.check_boot(stage, board)
     packages = m4_platform.read_packages((stage / "var/lib/dpkg/status").read_text())
     m4_platform.check_base(packages, kernel)
-    return {"kernel": kernel, "board": release.BOARD, "build": release.BUILD, "packages": len(packages),
+    return {"kernel": kernel, "board": f"apple,{board}", "build": release.BUILD, "packages": len(packages),
             "kernel_page_bytes": 16384, "user4k": "requested", "early_modules": len(modules),
             "grub_entries": entries, "apt_preferences": len(policies),
             "filesystem_checksums": "passed", "boot_files": "passed",
@@ -232,6 +237,8 @@ def inspect(package, work, needs=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Check a pinned public Aurora ZIP in the disposable ARM64 VM.")
+    parser.add_argument("--board", choices=BOARDS, default=DEFAULT_BOARD,
+                        help="j773g (M4 Mac mini, default) or j575c (M4 Max Mac Studio)")
     parser.add_argument("--fetch", action="store_true", help="fetch only the catalog and metadata")
     parser.add_argument("--catalog", type=Path)
     parser.add_argument("--metadata", type=Path)
@@ -255,11 +262,12 @@ def main():
         store = guest_artifacts.ROOT
         needs, libraries = m4_abi.inspect(store, store.parent / "state")
     model, row = release.release_data(args)
+    boot.require(model["deviceIdentifier"] == f"apple,{args.board}", "Catalog and audit boards differ")
     with tempfile.TemporaryDirectory(prefix=".audit-", dir=Path.home()) as tmp:
         work = Path(tmp)
         path = download_image(work, model) if args.download else args.payload
         with release.verified_zip(path, model, row) as package:
-            report = inspect(package, work, needs)
+            report = inspect(package, work, needs, args.board)
             if args.check_tools:
                 report["libraries"] = libraries
         if args.download:
@@ -268,7 +276,7 @@ def main():
             reserve(work, GIB)
             deb = work / "t3os-m4.deb"
             build_m4.build(deb)
-            report["simulation"] = m4_apt.simulate(work / "stage", work, deb, args.update)
+            report["simulation"] = m4_apt.simulate(work / "stage", work, deb, args.update, board=args.board)
         print(json.dumps(report, indent=2))
 
 

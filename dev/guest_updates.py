@@ -1,3 +1,4 @@
+import argparse
 import base64
 from http.client import HTTPException
 import json
@@ -139,7 +140,7 @@ def check_chrome(query):
     return dict(result, pin_indexed=pin in entries)
 
 
-def check_packages(work, arch, channel):
+def check_packages(work, arch, channel, board=m4_release.DEFAULT_BOARD):
     names = m4_apt.index_sources(arch, channel)
     stage = work / (arch + "-" + channel)
     base = stage / "apt"
@@ -164,13 +165,13 @@ def check_packages(work, arch, channel):
         return {"google-chrome-stable": check_chrome(query)}
     if channel == "aurora":
         kernel = m4_apt.feed_kernel(query)
-        return {"aurora-kernel": m4_apt.inspect_update(base, query, kernel)}
+        return {"aurora-kernel": m4_apt.inspect_update(base, query, kernel, board=board)}
     pins = ubuntu_tools.plan(arch)
     records = query("apt-cache", "--no-all-versions", "show", *(f"{name}:{arch}" for name in pins))
     return {"ubuntu-" + arch: check_ubuntu(arch, pins, records)}
 
 
-def check_all():
+def check_all(board=m4_release.DEFAULT_BOARD):
     failed = []
 
     def collect(name, check):
@@ -190,7 +191,7 @@ def check_all():
         if shutil.disk_usage(Path.home()).free < 6 * 2**30:
             raise ValueError("Allow 6 GiB free for signed indexes and the prebuilt kernel")
         with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
-            collect(f"{channel}-{arch}", lambda: check_packages(Path(tmp), arch, channel))
+            collect(f"{channel}-{arch}", lambda: check_packages(Path(tmp), arch, channel, board))
     for name, pin in publisher_pins().items():
         collect(name, lambda: {name: check_publisher(name, pin)})
     if failed:
@@ -198,12 +199,15 @@ def check_all():
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Check pinned tools and Aurora kernel without installing.")
+    parser.add_argument("--board", choices=m4_release.BOARDS, default=m4_release.DEFAULT_BOARD)
+    args = parser.parse_args()
     guest_artifacts.guard()
     subprocess.run(["/usr/bin/systemd-detect-virt", "--vm", "--quiet"], check=True, timeout=5)
     os.umask(0o077)
     for event in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(event, guest_artifacts.interrupted)
-    check_all()
+    check_all(args.board)
     print("Publisher metadata checked. No package installed or pin changed.")
 
 

@@ -22,6 +22,22 @@ class PlatformTests(unittest.TestCase):
         platform.check_machine(**self.machine)
         platform.check_machine(**{**self.machine, "command_line": "user4k=on quiet", "pages": 4096})
 
+    def test_studio_uses_the_same_aurora_and_page_guards(self):
+        studio = dict(self.machine, compatible=b"apple,j575c\0apple,t6041\0apple,arm-platform\0")
+        platform.check_machine(**studio)
+        platform.check_machine(**dict(studio, pages=4096, command_line="quiet user4k=on"))
+        for override in ({"kernel": "7.3.0-10-generic"}, {"pages": 4096}, {"config": ""}):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                platform.check_machine(**dict(studio, **override))
+
+    def test_unknown_or_conflicting_board_and_chip_are_rejected(self):
+        for compatible in (b"apple,j616c\0apple,t6041\0", b"apple,j575d\0apple,t6041\0",
+                           b"apple,j773g\0apple,t6041\0", b"apple,j575c\0apple,t8132\0",
+                           b"apple,j575c\0apple,t6041", b"apple,j575c\0apple,t6041\0apple,t8132\0",
+                           b"apple,j575c\0apple,j773g\0apple,t6041\0", b"apple,j575c\0apple,t6041\0\0"):
+            with self.subTest(compatible=compatible), self.assertRaises(ValueError):
+                platform.check_machine(**dict(self.machine, compatible=compatible))
+
     def test_unknown_platforms_and_ambiguous_page_modes_are_rejected(self):
         for override in ({"machine": "x86_64"}, {"machine": "unknown"}, {"arch": "amd64"},
                          {"compatible": b"apple,j773s\0apple,t6040\0"}, {"compatible": b"apple,j773g\0"},
@@ -76,6 +92,17 @@ class PlatformTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 platform.validate_plan(bad + "\n" + summary)
         self.assertEqual(platform.validate_plan("Inst jq (1 abc [arm64])\n" + summary), ["jq"])
+
+    def test_board_selection_is_for_offline_plans_only(self):
+        command = [sys.executable, "-IB", DEV / "m4"]
+        plan = json.loads(subprocess.check_output([*command, "plan", "--board", "j575c"], timeout=10))
+        self.assertEqual(plan["board"], "apple,j575c")
+        self.assertEqual(plan["chip"], "apple,t6041")
+        self.assertEqual(plan["hardware"], "not checked")
+        for action, board in (("plan", "j575d"), ("check", "j575c"), ("prepare", "j575c")):
+            with self.subTest(action=action):
+                result = subprocess.run([*command, action, "--board", board], capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
 
     def test_cli_plan_is_offline_and_never_requests_root(self):
         plan = json.loads(subprocess.check_output([sys.executable, "-B", DEV / "m4", "plan"], timeout=10))

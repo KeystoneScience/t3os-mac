@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 
+from m4_boards import BOARDS
 import ubuntu_tools
 
 PACKAGES = """
@@ -24,8 +25,6 @@ zstd
 AURORA = ("aurora-archive-keyring", "aurora-boot", "aurora-firmware", "aurora-userpages",
           "linux-image-aurora", "update-aura")
 GRAPHICS = ("libgl1-mesa-dri", "libegl-mesa0", "mesa-vulkan-drivers")
-BOARD = b"apple,j773g"
-CHIP = b"apple,t8132"
 NATIVE_NAME = "t3os-m4"
 KERNEL = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?(-[0-9]+-aurora|-aurora[0-9]+)")
 PROTECTED = re.compile(
@@ -110,9 +109,12 @@ def identity(machine, arch, os_release, compatible):
     if (machine != "aarch64" or arch != "arm64" or os_release.get("ID") != "ubuntu"
             or os_release.get("VERSION_ID") != "26.04"):
         raise ValueError("Expected Ubuntu 26.04 ARM64")
-    ids = compatible.rstrip(b"\0").split(b"\0")
-    if not compatible.endswith(b"\0") or ids[0] != BOARD or CHIP not in ids:
-        raise ValueError("Expected the base M4 Mac mini (j773g, t8132)")
+    # Match complete ordered pairs. A chip match alone also accepts laptops.
+    for board, chip in BOARDS.items():
+        pair = f"apple,{board}\0apple,{chip}\0".encode("ascii")
+        if compatible in (pair, pair + b"apple,arm-platform\0"):
+            return board
+    raise ValueError("Expected a base M4 Mac mini (j773g, t8132) or M4 Max Mac Studio (j575c, t6041)")
 
 
 def check_machine(machine, arch, os_release, compatible, kernel, config, pages, command_line):
@@ -181,7 +183,11 @@ def native_base(strict=True, require_tools=True, *, progress=None):
     step("ubuntu-and-board")
     facts = (platform.machine(), ubuntu_tools.output("/usr/bin/dpkg", "--print-architecture"),
              platform.freedesktop_os_release(), Path("/sys/firmware/devicetree/base/compatible").read_bytes())
-    identity(*facts)
+    board = identity(*facts)
+    if progress is not None:
+        progress["target"] = f"aurora-ubuntu-minimal-{board}"
+        progress["board"] = board
+        progress["chip"] = BOARDS[board]
     kernel = platform.release()
     try:
         step("kernel")

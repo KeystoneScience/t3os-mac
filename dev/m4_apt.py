@@ -7,6 +7,7 @@ import subprocess
 import tarfile
 
 import m4_boot
+from m4_boards import BOARDS, DEFAULT_BOARD
 import m4_platform
 
 SOURCES = {"ubuntu": "https://ports.ubuntu.com/ubuntu-ports", "aurora": "https://aurorasilicon.org/ubuntu-aurora/testing"}
@@ -125,7 +126,9 @@ def stage_kernel(stream, root, kernel):
                 shutil.copyfileobj(source, dest, 2**20)
 
 
-def inspect_update(base, query, kernel):
+def inspect_update(base, query, kernel, *, board=DEFAULT_BOARD):
+    if board not in BOARDS:
+        raise ValueError("Unsupported Apple board")
     name = "linux-image-" + kernel
     data = query("apt-cache", "--no-all-versions", "show", name)
     fields = dict(line.split(": ", 1) for line in data.splitlines() if line[:1].isalpha() and ": " in line)
@@ -148,9 +151,9 @@ def inspect_update(base, query, kernel):
         stage_kernel(process.stdout, staged, kernel)
         while process.stdout.read(2**20):
             pass
-        if process.wait() or m4_boot.check_update(staged) != kernel:
+        if process.wait() or m4_boot.check_update(staged, board=board) != kernel:
             raise ValueError("Kernel package inspection failed")
-    return {"release": kernel, "sha256": fields["SHA256"], "kernel_files": "passed",
+    return {"board": board, "release": kernel, "sha256": fields["SHA256"], "kernel_files": "passed",
             "generated_boot_files": "not checked", "installed": False}
 
 
@@ -179,7 +182,9 @@ def feed_kernel(query):
     return kernel[1]
 
 
-def simulate(stage, work, package, update=False):
+def simulate(stage, work, package, update=False, *, board=DEFAULT_BOARD):
+    if board not in BOARDS:
+        raise ValueError("Unsupported Apple board")
     if not package.is_file() or package.is_symlink():
         raise ValueError("A regular package is required")
     base = work / "apt"
@@ -198,5 +203,5 @@ def simulate(stage, work, package, update=False):
               "dependency_download_bytes": download, "unpacked_dependency_bytes": installed,
               "removals": 0, "protected_changes": 0, "feed_kernel": kernel}
     if update:
-        result["update"] = inspect_update(base, query, kernel)
+        result["update"] = inspect_update(base, query, kernel, board=board)
     return result

@@ -1,3 +1,4 @@
+from argparse import Namespace
 import base64
 import hashlib
 import io
@@ -37,6 +38,7 @@ class ReleaseTests(unittest.TestCase):
         self.row = {
             "installation_profile": "ubuntu-minimal", "layout_kind": "ubuntu-btrfs-v1",
             "package": release.ARCHIVE, "next_object": "m1n1/boot.bin",
+            "aurora_stage1": {"qualified_machines": {"j773gap": ["26.6.2"]}},
             "aurora_stage2": {"board_members": {"j773gap": release.STAGE2}},
             "aurora_macho_boot": {"stage1_member": release.MACHO, "confined_members": [release.CONFINED]},
             "partitions": [{"source": "esp", "format": "fat", "copy_firmware": True},
@@ -44,6 +46,8 @@ class ReleaseTests(unittest.TestCase):
         }
 
     def test_real_signature_and_mutations(self):
+        studio = dict(self.record, deviceIdentifier="apple,j575c")
+        self.catalog["models"].append(studio)
         with tempfile.TemporaryDirectory() as tmp:
             def openssl(*args):
                 return subprocess.check_output(["openssl", *args], cwd=tmp, timeout=5)
@@ -63,6 +67,9 @@ class ReleaseTests(unittest.TestCase):
                 release.select(envelope(message, signature))
             with patch.object(release, "PUBLIC_KEY", public):
                 self.assertEqual(release.select(envelope(message, signature)), self.record)
+                self.assertEqual(release.select(envelope(message, signature), "j575c"), studio)
+                with self.assertRaisesRegex(ValueError, "Unsupported Apple board"):
+                    release.select(envelope(message, signature), "j575d")
                 for body, sig in ((message + b" ", signature), (message, bytes(64)), (message, b"")):
                     with self.assertRaises(ValueError):
                         release.select(envelope(body, sig))
@@ -98,6 +105,68 @@ class ReleaseTests(unittest.TestCase):
                 check()
         with self.assertRaises(ValueError):
             release.metadata(self.record, b"bad")
+
+    def test_studio_audit_selects_only_its_own_firmware_and_stage2(self):
+        self.record["deviceIdentifier"] = "apple,j575c"
+        normal = "esp/m1n1/boot-j575c.bin"
+        confined = "esp/m1n1/boot-ctxr-j575c.bin"
+        qualified = self.row["aurora_stage1"]["qualified_machines"]
+        members = self.row["aurora_stage2"]["board_members"]
+        macho = self.row["aurora_macho_boot"]
+        qualified["j575cap"] = ["27.2"]
+        members["j575cap"] = normal
+        macho["confined_members"].append(confined)
+
+        def audit(stub="27.2"):
+            args = Namespace(board="j575c", fetch=True, catalog=None, metadata=None, stub=stub, payload=None)
+            data = json.dumps({"os_list": [self.row]}).encode()
+            self.record["metadataDigest"] = digest(data)
+            self.record["metadataArtifact"]["sizeBytes"] = len(data)
+            content = json.dumps(self.catalog).encode()
+            envelope = json.dumps({"schema_version": 1, "catalog": base64.b64encode(content).decode(),
+                                   "signature": base64.b64encode(bytes(64)).decode()})
+            with patch.object(release, "CATALOG_SHA256", hashlib.sha256(content).hexdigest()), \
+                    patch.object(release, "verify_signature"), \
+                    patch.object(release, "read_small", side_effect=[envelope, data]):
+                return release.audit(args)
+
+        result = audit()
+        self.assertEqual(result["stage1_stub_versions"], ["27.2"])
+        self.assertEqual(result["stage2"], normal)
+        self.assertEqual(result["board"], "apple,j575c")
+        self.assertEqual(result["hardware"], "untested")
+        self.assertEqual(result["payload"], "not checked")
+        with self.assertRaisesRegex(ValueError, "stub version"):
+            audit("26.6.2")
+        for obj, key, bad in ((self.record, "deviceIdentifier", "apple,j773g"),
+                              (self.record, "status", "disabled"), (qualified, "j575cap", []),
+                              (members, "j575cap", release.STAGE2),
+                              (macho, "confined_members", [release.CONFINED]),
+                              (macho, "confined_members", confined),
+                              (macho, "confined_members", [confined, confined])):
+            with self.subTest(key=key), patch.dict(obj, {key: bad}), self.assertRaises(ValueError):
+                audit()
+
+    def test_studio_payload_requires_both_studio_members_even_if_mini_present(self):
+        mini = (release.STAGE1, release.MACHO, release.STAGE2, release.CONFINED, "boot.img", "root.img")
+        studio = ("esp/m1n1/boot-j575c.bin", "esp/m1n1/boot-ctxr-j575c.bin")
+        model = dict(self.record, deviceIdentifier="apple,j575c")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "payload.zip")
+            for missing in (*studio, None):
+                with zipfile.ZipFile(path, "w") as package:
+                    for name in mini + studio:
+                        if name != missing:
+                            package.writestr(name, b"ok")
+                data = path.read_bytes()
+                model["payloadDigest"] = digest(data)
+                model["payloadArtifact"] = {"sizeBytes": len(data), "parts": [
+                    {"fileName": release.ARCHIVE + ".part00", "sizeBytes": len(data), "sha256": digest(data)}]}
+                if missing:
+                    with self.assertRaisesRegex(ValueError, "Missing archive member"):
+                        release.verify_payload(path, model, self.row)
+                else:
+                    release.verify_payload(path, model, self.row)
 
     def test_whole_and_part_digests(self):
         release.verify_bytes(io.BytesIO(self.data), self.record)

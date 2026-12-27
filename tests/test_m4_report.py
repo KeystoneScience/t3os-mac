@@ -51,8 +51,36 @@ class TesterReportTests(unittest.TestCase):
                 patch.object(subprocess, "run") as run:
             result = report.inspect(self.base, kit=True)
         self.assertEqual(result["stage"], "linux-arm64")
+        self.assertEqual(result["target"], "unidentified")
         self.assertEqual(result["install_plan"], "not-checked")
         run.assert_not_called()
+
+    def test_native_preflight_names_only_matched_boards_before_kernel_checks(self):
+        host = report.platform
+        with patch.object(host, "platform") as system, patch.object(host, "os") as os, \
+                patch.object(host, "Path") as path, patch.object(host.pwd, "getpwuid") as account, \
+                patch.object(host.ubuntu_tools, "output", return_value="arm64"), \
+                patch.object(subprocess, "run") as run:
+            system.system.return_value = "Linux"
+            system.machine.return_value = "aarch64"
+            system.freedesktop_os_release.return_value = {"ID": "ubuntu", "VERSION_ID": "26.04"}
+            system.release.return_value = "unsupported-kernel"
+            os.geteuid.return_value = path.return_value.stat.return_value.st_uid = 1001
+            account.return_value.pw_dir = path.return_value.__str__.return_value = "/home/tester"
+            path.home.return_value = path.return_value.resolve.return_value = path.return_value
+            run.return_value.returncode = 1
+            for board, chip in (("j575c", "t6041"), ("j773g", "t8132")):
+                path.return_value.read_bytes.return_value = f"apple,{board}\0apple,{chip}\0apple,arm-platform\0".encode()
+                result = report.inspect(self.base)
+                self.assertEqual(result["target"], "aurora-ubuntu-minimal-" + board)
+                self.assertEqual(result["chip"], chip)
+                self.assertEqual(result["stage"], "kernel")
+                self.assertEqual(result["status"], "blocked")
+            path.return_value.read_bytes.return_value = b"apple,j575c\0apple,t8132\0"
+            result = report.inspect(self.base)
+            self.assertEqual(result["stage"], "ubuntu-and-board")
+            self.assertEqual(result["target"], "unidentified")
+            self.assertNotIn("chip", result)
 
     def test_simulation_reports_counts_without_package_or_machine_names(self):
         with patch.object(report.platform, "native_base") as preflight, \

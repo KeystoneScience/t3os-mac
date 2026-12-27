@@ -63,7 +63,7 @@ def package(directory):
     return app
 
 
-def rehearse(tmp, base, fresh, tour):
+def rehearse(tmp, base, fresh, tour, board):
     app = package(tmp)
     sys.path.insert(0, str(app / "dev"))
     import guest_artifacts as tools
@@ -89,11 +89,13 @@ def rehearse(tmp, base, fresh, tour):
     print("Fresh pinned runtimes and Vite+ initialization" if fresh else
           "Using the guest runtime cache and a copy of its Vite+ version", flush=True)
     with runtime.lock(base, "prepare"):
-        snapshot = runtime.prepare(base, commit, tools=store, fetch=fresh)
+        snapshot = runtime.prepare(base, commit, tools=store, fetch=fresh, board=board)
+    require((snapshot / "board").read_text().strip() == board, "Wrong hardware profile")
+    print(f"Testing packaged {board} user tools in a VM", flush=True)
     marker = base / "work/keep"
     marker.write_text("retained")
     with runtime.lock(base, "prepare"):
-        require(runtime.prepare(base, commit, tools=store) == snapshot, "Second install differs")
+        require(runtime.prepare(base, commit, tools=store, board=board) == snapshot, "Second install differs")
         require(runtime.verify_release(base, commit, tools=store) == snapshot, "Bad application receipt")
     state = base / "state"
     vite = tools.plan("arm64")["vp"]["version"]
@@ -125,7 +127,7 @@ def rehearse(tmp, base, fresh, tour):
             run(*desktop, timeout=90, env=dict(os.environ, T3OS_BROWSER=engine, T3OS_SESSION_CAPTURES=str(tmp / engine)))
     fixture = hashlib.sha256(b"synthetic update").hexdigest()[:40]
     with runtime.lock(base, "prepare"):
-        other = runtime.prepare(base, fixture, tools=store)
+        other = runtime.prepare(base, fixture, tools=store, board=board)
         require(runtime.current(base) == other, "Simulated update did not switch revisions")
     run(*runtime.command(base, "workspace", ["start", "recovery", "sleep", "60"]))
     try:
@@ -151,7 +153,7 @@ def rehearse(tmp, base, fresh, tour):
     with runtime.lock(base, "prepare"):
         (snapshot / "GUIDE.md").write_text("damaged")
     with runtime.lock(base, "prepare"):
-        repaired = runtime.prepare(base, commit, tools=store)
+        repaired = runtime.prepare(base, commit, tools=store, board=board)
         runtime.verify_tree(repaired)
         require(marker.read_text() == "retained", "Repair lost work")
     print("Rehearsal passed, including live workspace protection, rollback and active release repair", flush=True)
@@ -164,15 +166,16 @@ def main():
     run("systemd-detect-virt", "--vm", "--quiet")
     os.umask(0o077)
     os.chdir(ROOT)
-    if sys.argv[1:] not in ([], ["--fresh-tools"], ["--tour"]):
-        sys.exit("Expected --fresh-tools or --tour")
+    if sys.argv[1:] not in ([], ["--fresh-tools"], ["--tour"], ["--studio"]):
+        sys.exit("Expected --fresh-tools, --studio or --tour")
     fresh = "--fresh-tools" in sys.argv
     min_free = 9 if fresh else 6
     if shutil.disk_usage(Path.home()).free < min_free * 2**30:
         sys.exit(f"Allow at least {min_free} GiB free before rehearsal")
     with tempfile.TemporaryDirectory() as tmp, \
             tempfile.TemporaryDirectory(prefix=".t3os-m4-test-", dir=Path.home() / ".local/share") as app:
-        rehearse(Path(tmp), Path(app), fresh, "--tour" in sys.argv)
+        rehearse(Path(tmp), Path(app), fresh, "--tour" in sys.argv,
+                 "j575c" if "--studio" in sys.argv else "j773g")
 
 
 if __name__ == "__main__":

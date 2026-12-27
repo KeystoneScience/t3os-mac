@@ -1,7 +1,7 @@
 # T3 OS M4 application test
 
-This kit is for a base M4 Mac mini already running Aurora Ubuntu Minimal
-26.04. Keep macOS installed. The kit cannot boot a Mac. Do not install Linux,
+This kit is for an M4 Max Mac Studio (J575c) or base M4 Mac mini (J773g)
+already running Aurora Ubuntu Minimal 26.04. Keep macOS installed. The kit cannot boot a Mac. Do not install Linux,
 change partitions or change startup security to submit a test report.
 
 ## Check the release first

@@ -1,4 +1,5 @@
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,18 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(settings.read_text(), 'model = "custom"')
         self.assertEqual(file.read_text(), "ok")
         self.assertEqual((old / "M4").read_text().strip(), "ubuntu-minimal")
+
+    def test_studio_desktop_limit_follows_verified_release(self):
+        mini = self.prepare(self.old)
+        with runtime.lock(self.base, "prepare"):
+            studio = runtime.prepare(self.base, self.new, board="j575c")
+        memory = runpy.run_path(str(studio / "bin/t3os-space"))["desktop_memory"]
+        self.assertEqual(memory(None), 1536 * 2**20)
+        self.assertEqual(memory(mini), 1536 * 2**20)
+        self.assertEqual(memory(studio), 4 * 2**30)
+        (studio / "board").write_text("j773g\n")
+        with self.assertRaises(ValueError):
+            runtime.verify_release(self.base, self.new)
 
     def test_failed_activation_keeps_the_current_release(self):
         old = self.prepare(self.old)

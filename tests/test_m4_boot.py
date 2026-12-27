@@ -30,6 +30,10 @@ EFI = "esp/EFI/BOOT/BOOTAA64.EFI"
 AURA = "usr/lib/aurora-boot/aura.bin"
 UBOOT = "usr/lib/aurora-boot/u-boot-nodtb.bin"
 COMPATIBLE = b"apple,j773g\0apple,t8132\0apple,arm-platform\0"
+STUDIO_COMPATIBLE = b"apple,j575c\0apple,t6041\0apple,arm-platform\0"
+STUDIO_DTB = f"{MODULES}/dtb/apple/t6041-j575c.dtb"
+STUDIO_STAGE2 = "esp/m1n1/boot-j575c.bin"
+STUDIO_CTXR = "esp/m1n1/boot-ctxr-j575c.bin"
 OPTIONS = b"""CONFIG_LOCALVERSION="-10-aurora"
 CONFIG_ARM64=y
 CONFIG_ARCH_APPLE=y
@@ -204,6 +208,66 @@ class BootTests(unittest.TestCase):
             self.assertEqual(result.returncode, code)
             self.assertFalse(result.stdout)
             self.assertNotIn("Traceback", result.stderr)
+
+    def add_studio(self):
+        # Stage both models, as in the multi-board Aurora image.
+        config = OPTIONS + b"CONFIG_APPLE_DISPLAY_GATE=y\n"
+        (self.root / CONFIG).write_bytes(config)
+        (self.root / IMAGE).write_bytes(kernel(config))
+        tree = dtb(STUDIO_COMPATIBLE)
+        (self.root / STUDIO_DTB).write_bytes(tree)
+        payload = self.files[AURA] + tree + gzip.compress(self.files[UBOOT])
+        for path in (STUDIO_STAGE2, STUDIO_CTXR):
+            (self.root / path).write_bytes(payload)
+
+    def test_studio_cli_and_update_use_requested_hardware(self):
+        self.add_studio()
+        self.assertEqual(boot.check_boot(self.root), K)
+        self.assertEqual(boot.check_boot(self.root, "j575c"), K)
+        for option in ([], ["--kernel-only"]):
+            result = subprocess.run([sys.executable, "-B", boot.__file__, "--board", "j575c", self.root, *option],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("on j575c", result.stdout)
+            self.assertIn("unverified", result.stdout)
+        (self.root / STUDIO_DTB).unlink()
+        with self.assertRaisesRegex(ValueError, "t6041-j575c"):
+            boot.check_update(self.root, board="j575c")
+        self.assertEqual(boot.check_update(self.root), K)
+        for board in ("j575d", "../j575c", "", "J575c"):
+            with self.subTest(board=board), self.assertRaisesRegex(ValueError, "Unsupported Apple board"):
+                boot.check_boot(self.root, board)
+
+    def test_studio_rejects_wrong_chip_root_and_cross_board_payloads(self):
+        self.add_studio()
+        for value in (COMPATIBLE, STUDIO_COMPATIBLE.replace(b"t6041", b"t8132"),
+                      STUDIO_COMPATIBLE.replace(b"j575c", b"j575d"), STUDIO_COMPATIBLE + COMPATIBLE):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "root compatible"):
+                boot.check_dtb(dtb(value), "j575c")
+        for path, data, message in ((STUDIO_DTB, self.files[DTB], "root compatible"),
+                                    (STUDIO_STAGE2, self.files[STAGE2], "Board payload"),
+                                    (STUDIO_CTXR, self.files[CTXR], "CTXR")):
+            with self.subTest(path=path):
+                file = self.root / path
+                original = file.read_bytes()
+                file.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, message):
+                    boot.check_boot(self.root, "j575c")
+                file.unlink()
+                with self.assertRaisesRegex(ValueError, "Cannot read"):
+                    boot.check_boot(self.root, "j575c")
+                file.write_bytes(original)
+
+    def test_studio_requires_its_own_display_gate(self):
+        with self.assertRaisesRegex(ValueError, "CONFIG_APPLE_DISPLAY_GATE"):
+            boot.check_update(self.root, "j575c")
+        self.add_studio()
+        config = OPTIONS.replace(b"APPLE_T8132_PLATFORM_HANDOFF", b"APPLE_DISPLAY_GATE")
+        (self.root / CONFIG).write_bytes(config)
+        (self.root / IMAGE).write_bytes(kernel(config))
+        self.assertEqual(boot.check_update(self.root, "j575c"), K)
+        with self.assertRaisesRegex(ValueError, "CONFIG_APPLE_T8132_PLATFORM_HANDOFF"):
+            boot.check_update(self.root)
 
     def test_compressed_kernels_and_early_cpio(self):
         early = newc([("early_cpio", 0o100644, b"1")]) + bytes(16)

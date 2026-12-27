@@ -25,7 +25,7 @@ def package_hash(folder):
 
 
 def inspect(folder, kit=False):
-    result = {"schema": 1, "target": "aurora-ubuntu-minimal-j773g", "native_boot": "not-tested",
+    result = {"schema": 1, "target": "unidentified", "native_boot": "not-tested",
               "commit": "unpackaged", "status": "blocked", "stage": "revision",
               "package_sha256": "not-checked", "install_plan": "not-checked"}
     try:

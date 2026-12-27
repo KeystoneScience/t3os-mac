@@ -28,11 +28,21 @@ class PackageTests(unittest.TestCase):
 
     def test_package_manifest_excludes_private_state_and_pc_installers(self):
         files = {str(name) for name in builder.package_files()}
-        self.assertTrue({"LICENSE", "VERSION", "dev/m4", "dev/m4_report.py", "guest/bin/t3os-workspace"} <= files)
+        self.assertTrue({"LICENSE", "VERSION", "dev/m4", "dev/m4_boards.py", "dev/m4_report.py",
+                         "guest/bin/t3os-workspace"} <= files)
         for item in files:
             self.assertFalse(set(Path(item).parts) & {".local", ".git", "__pycache__", "sbin"})
             self.assertNotIn(Path(item).suffix, (".img", ".iso", ".log", ".deb", ".key", ".pem"))
             self.assertFalse(item.startswith(("stick/build", "stick/flash", "stick/install")))
+
+    def test_kit_includes_self_contained_hardware_detection(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
+                patch.object(builder, "build", side_effect=lambda path: path.write_bytes(b"fixture")):
+            archive = Path(tmp) / "fixture.tar.gz"
+            builder.build_kit(archive)
+            with tarfile.open(archive) as kit:
+                for name in ("m4_boards.py", "m4_platform.py", "ubuntu_tools.py"):
+                    self.assertEqual(kit.extractfile("t3os-m4-test/" + name).read(), (ROOT / "dev" / name).read_bytes())
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "aarch64" and
                          re.search(r"^commit=[0-9a-f]{40}$", (ROOT / "VERSION").read_text(), re.M),
@@ -45,9 +55,9 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(a.read_bytes()).digest(), hashlib.sha256(b.read_bytes()).digest())
             with tarfile.open(a) as kit:
                 members = kit.getmembers()
-                self.assertEqual(len(members), 9)
+                self.assertEqual(len(members), 10)
                 expected = {"t3os-m4.deb", "SHA256SUMS", "VERSION", "LICENSE", "README.md", "check.py",
-                            "m4_platform.py", "ubuntu_tools.py", "ubuntu-tools.lock"}
+                            "m4_platform.py", "m4_boards.py", "ubuntu_tools.py", "ubuntu-tools.lock"}
                 self.assertEqual({m.name for m in members}, {"t3os-m4-test/" + name for name in expected})
                 self.assertTrue(all(m.isreg() and not (m.uid or m.gid or m.uname or m.gname) for m in members))
                 data = {Path(m.name).name: kit.extractfile(m).read() for m in members}

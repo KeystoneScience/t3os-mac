@@ -42,6 +42,22 @@ class ImageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 image.check_grub(forward.replace(error, "broken"), menu, "1-aurora", "sample", "fixture")
 
+    def test_esp_staging_selects_exactly_the_requested_boards_two_payloads(self):
+        common = {"esp/aurora/stage1.bin", "esp/aurora/stage1.macho", "esp/EFI/BOOT/BOOTAA64.EFI", image.EFI_CONFIG}
+        mini = {"esp/m1n1/boot-j773g.bin", "esp/m1n1/boot-ctxr-j773g.bin"}
+        studio = {"esp/m1n1/boot-j575c.bin", "esp/m1n1/boot-ctxr-j575c.bin"}
+        with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(io.BytesIO(), "w") as package:
+            for name in common | mini | studio:
+                package.writestr(name, name.encode())
+            for board, selected in (("j575c", studio), ("j773g", mini)):
+                stage = Path(tmp) / board
+                image.stage_esp(package, stage, board)
+                files = {str(p.relative_to(stage)): p.read_bytes() for p in stage.rglob("*") if p.is_file()}
+                self.assertEqual(files, {name: name.encode() for name in common | selected})
+            with self.assertRaisesRegex(ValueError, "Unsupported Apple board"):
+                image.stage_esp(package, Path(tmp) / "unknown", "j575d")
+            self.assertFalse((Path(tmp) / "unknown").exists())
+
     def test_sparse_copy_preserves_data_and_refuses_low_space(self):
         with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(io.BytesIO(), "w") as package:
             work = Path(tmp)

@@ -28,6 +28,7 @@ import glob
 import itertools
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -48,6 +49,16 @@ AGENTS = {"claude", "codex"}  # never stopped by a sweep
 MAIN_PORT = 5999  # the main screen, :99
 HOME = os.path.expanduser("~")
 MAX = 2 if GUEST else 40
+
+
+def desktop_memory(root):
+    # Only native releases carry both markers in their verified inventory.
+    # Two on-demand Studio browsers may use 4 GiB each. No RAM is preallocated.
+    if root and (Path(root) / "M4").is_file():
+        board = Path(root) / "board"
+        if board.is_file() and board.read_bytes() == b"j575c\n":
+            return 4 * 2**30
+    return 1536 * 2**20
 
 
 def display(n: int) -> str:
@@ -335,7 +346,7 @@ class Spaces:
     def start_local(self, n: int) -> None:
         subprocess.run(["busctl", "--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
                         "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))",
-                        slice_name(n), "fail", "4", "MemoryMax", "t", str(1536 * 2**20),
+                        slice_name(n), "fail", "4", "MemoryMax", "t", str(desktop_memory(GUEST)),
                         "MemorySwapMax", "t", "0", "CPUQuotaPerSecUSec", "t", "2000000",
                         "CollectMode", "s", "inactive-or-failed", "0"],
                        stdout=subprocess.DEVNULL, check=True, timeout=10)

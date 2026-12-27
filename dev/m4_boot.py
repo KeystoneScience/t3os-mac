@@ -9,6 +9,7 @@ import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
+from m4_boards import BOARDS, DEFAULT_BOARD, stage2
 from m4_platform import KERNEL
 
 try:
@@ -31,13 +32,14 @@ DISPLAY = {
     "phy-apple-atc", "phy-apple-t6040-usb2", "atc-t6050-dp", "phy-apple-dptx",
 }
 STAGING = """Stage regular, non-secret copies from one Aurora Ubuntu image. K is the kernel release.
+For B use j773g with C=t8132 (M4 Mac mini), or j575c with C=t6041 (M4 Max Mac Studio).
   usr/lib/os-release
   boot/vmlinuz-K, boot/config-K, boot/initrd.img-K
-  usr/lib/modules/K/{modules.dep,dtb-abi,dtb/apple/t8132-j773g.dtb}
+  usr/lib/modules/K/{modules.dep,dtb-abi,dtb/apple/C-B.dtb}
   usr/lib/modules/K/kernel/... (uncompressed storage and early display modules with dependencies)
   usr/lib/aurora-boot/{aura.bin,u-boot-nodtb.bin}
   esp/aurora/{stage1.bin,stage1.macho}, esp/EFI/BOOT/BOOTAA64.EFI
-  esp/m1n1/{boot-j773g.bin,boot-ctxr-j773g.bin}
+  esp/m1n1/{boot-B.bin,boot-ctxr-B.bin}
 Use the original vendor files before personalization. Exclude keys and firmware.
 Raw, gzip and XZ images are supported. Zstandard requires Python with compression.zstd.
 These checks cannot verify signatures, firmware, boot selection or hardware support."""
@@ -138,7 +140,13 @@ def efi_image(data, label):
     return image_size
 
 
-def check_kernel(root, release, suffix):
+def dtb_path(board):
+    require(board in BOARDS, "Unsupported Apple board")
+    return f"dtb/apple/{BOARDS[board]}-{board}.dtb"
+
+
+def check_kernel(root, release, suffix, board=DEFAULT_BOARD):
+    require(board in BOARDS, "Unsupported Apple board")
     image = read(root, f"boot/vmlinuz-{release}", IMAGE_LIMIT)
     if not image.startswith(b"MZ"):
         image = decompress(image, IMAGE_LIMIT, "kernel")
@@ -165,8 +173,11 @@ def check_kernel(root, release, suffix):
             require(key not in options and value, "Duplicate or malformed kernel config option")
             options[key] = value
     require(options.get("LOCALVERSION") == f'"{suffix}"', "Kernel CONFIG_LOCALVERSION mismatch")
+    # The Studio has external display chains enabled by the display gate.
+    # The Mini's legacy T8132 platform handoff is not a T6041 readiness check.
+    handoff = "APPLE_DISPLAY_GATE" if board == "j575c" else "APPLE_T8132_PLATFORM_HANDOFF"
     for key in ("ARM64", "ARM64_16K_PAGES", "ARCH_APPLE", "APPLE_AIC", "APPLE_DART",
-                "APPLE_MAILBOX", "APPLE_RTKIT", "APPLE_T8132_PLATFORM_HANDOFF", "ARM64_CTXR_EXECMEM",
+                "APPLE_MAILBOX", "APPLE_RTKIT", handoff, "ARM64_CTXR_EXECMEM",
                 "BLK_DEV_INITRD", "MODULES", "EFI_STUB", "IKCONFIG"):
         require(options.get(key) == "y", f"Expected CONFIG_{key}=y")
     for key in ("ARM64_4K_PAGES", "ARM64_64K_PAGES", "CPU_BIG_ENDIAN"):
@@ -177,7 +188,9 @@ def check_kernel(root, release, suffix):
     return options
 
 
-def check_dtb(data):
+def check_dtb(data, board=DEFAULT_BOARD):
+    require(board in BOARDS, "Unsupported Apple board")
+    chip = BOARDS[board]
     error = "Invalid flattened device tree"
     require(len(data) >= 40, error)
     magic, total, tree, strings, reserved, version, compat, _, names_size, size = struct.unpack_from(">10I", data)
@@ -216,9 +229,9 @@ def check_dtb(data):
             cursor = (cursor + length + 3) & ~3
         elif token == 9:
             require(started and depth == 0 and cursor == end, error)
-            require(compatible and compatible.startswith(b"apple,j773g\0apple,t8132\0")
-                    and compatible.endswith(b"\0") and b"\0\0" not in compatible,
-                    "Expected apple,j773g and apple,t8132 in the root compatible property")
+            expected = f"apple,{board}\0apple,{chip}\0apple,arm-platform\0".encode()
+            require(compatible == expected,
+                    f"Expected apple,{board}, apple,{chip} and apple,arm-platform in the root compatible property")
             return
         else:
             require(token == 4, error)
@@ -274,22 +287,23 @@ def check_stage1(data):
     return raw
 
 
-def check_payload(root, dtb):
+def check_payload(root, dtb, board=DEFAULT_BOARD):
+    normal, confined = stage2(board)
     first = check_stage1(read(root, "esp/aurora/stage1.macho", 32 * MIB))
     require(first == read(root, "esp/aurora/stage1.bin", STAGE2_LIMIT), "Stage 1 payloads differ")
     efi_image(read(root, "esp/EFI/BOOT/BOOTAA64.EFI", 32 * MIB), "BOOTAA64.EFI")
     aura = read(root, "usr/lib/aurora-boot/aura.bin", STAGE2_LIMIT)
     check_aura(aura, 2)
-    payload = read(root, "esp/m1n1/boot-j773g.bin", STAGE2_LIMIT)
+    payload = read(root, normal, STAGE2_LIMIT)
     require(payload.startswith(aura) and payload.startswith(dtb, len(aura)),
-            "Board payload differs from the staged Aura or j773g device tree")
+            f"Board payload differs from the staged Aura or {board} device tree")
     trailer = payload[len(aura) + len(dtb):]
     require(trailer.startswith(b"\x1f\x8b\x08"), "Missing gzip U-Boot after the device tree")
     uboot = read(root, "usr/lib/aurora-boot/u-boot-nodtb.bin", 16 * MIB)
     require(decompress(trailer, len(uboot), "U-Boot") == uboot and re.search(rb"U-Boot [0-9]{4}\.[0-9]{2}", uboot),
             "Board payload does not contain the staged U-Boot build")
-    require(read(root, "esp/m1n1/boot-ctxr-j773g.bin", STAGE2_LIMIT) == payload,
-            "CTXR Stage 2 copy differs from the j773g payload")
+    require(read(root, confined, STAGE2_LIMIT) == payload,
+            f"CTXR Stage 2 copy differs from the {board} payload")
 
 
 def check_module(data, release, name):
@@ -442,53 +456,57 @@ def staged_path(directory):
     return root
 
 
-def kernel_files(root):
+def kernel_files(root, board=DEFAULT_BOARD):
     try:
         release, suffix = kernel_release(root)
     except OSError as error:
         raise ValueError("Expected regular staging directories at usr/lib/modules and boot") from error
-    options = check_kernel(root, release, suffix)
-    dtb = read(root, f"usr/lib/modules/{release}/dtb/apple/t8132-j773g.dtb", 2 * MIB)
-    check_dtb(dtb)
+    options = check_kernel(root, release, suffix, board)
+    dtb = read(root, f"usr/lib/modules/{release}/{dtb_path(board)}", 2 * MIB)
+    check_dtb(dtb, board)
     modules = check_modules(root, release, options)
     return release, options, dtb, modules
 
 
-def check_update(directory: Path) -> str:
+def check_update(directory: Path, board=DEFAULT_BOARD) -> str:
     root = staged_path(directory)
-    release, options, _, modules = kernel_files(root)
+    release, options, _, modules = kernel_files(root, board)
     require(options.get("ARM64_USER4K_EXPERIMENTAL") == "y", "Missing user4k support")
     for path, name in modules.items():
         check_module(read(root, "usr/" + path, 32 * MIB), release, name)
     return release
 
 
-def check_boot(directory: Path) -> str:
+def check_boot(directory: Path, board=DEFAULT_BOARD) -> str:
     root = staged_path(directory)
     os_release = read(root, "usr/lib/os-release", 64 * 1024)
     for key, value in ((b"ID", b"ubuntu"), (b"VERSION_ID", b"26.04")):
         values = [line.split(b"=", 1)[1] for line in os_release.splitlines() if line.startswith(key + b"=")]
         require(values in ([value], [b'"' + value + b'"']), "Expected Ubuntu 26.04")
-    release, options, dtb, modules = kernel_files(root)
+    release, options, dtb, modules = kernel_files(root, board)
     check_initrd(root, release, options, modules)
-    check_payload(root, dtb)
+    check_payload(root, dtb, board)
     return release
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Check staged Aurora Ubuntu 26.04 boot files for the M4 Mac mini.",
-                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=STAGING)
+    parser = argparse.ArgumentParser(
+        description="Check staged Aurora Ubuntu 26.04 boot files for the M4 Mac mini or M4 Max Mac Studio.",
+        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=STAGING)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--board", choices=BOARDS, default=DEFAULT_BOARD,
+                        help="j773g (M4 Mac mini, default) or j575c (M4 Max Mac Studio)")
     parser.add_argument("--kernel-only", action="store_true",
                         help="check the kernel package before generating an initramfs or Stage 2")
     args = parser.parse_args()
     try:
-        release = check_update(args.directory) if args.kernel_only else check_boot(args.directory)
+        check = check_update if args.kernel_only else check_boot
+        release = check(args.directory, args.board)
     except (ValueError, OSError) as error:
         print(f"Boot check failed: {error}", file=sys.stderr)
         return 1
     scope = "Kernel package" if args.kernel_only else "Static boot file"
-    print(f"{scope} checks passed for {release} on j773g. Native boot remains unverified.")
+    print(f"{scope} checks passed for {release} on {args.board}. Native boot remains unverified.")
     return 0
 
 

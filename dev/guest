@@ -30,7 +30,7 @@ last = state / "last-test"
 verified = state / "last-verify"
 receipts = {"smoke": last, "verify": verified}
 for check in ("create", "setup", "verify-tools", "stack-test", "desktop-test", "webkit-test", "sessions",
-              "chrome-test", "check-updates", "m4-test", "m4-fresh", "m4-audit", "m4-package", "m4-kit"):
+              "chrome-test", "check-updates", "m4-test", "m4-fresh", "m4-audit", "studio-audit", "studio-updates", "studio-test", "m4-package", "m4-kit"):
     receipts[check] = state / ("last-" + check)
 tool = state / "tools/bin/limactl"
 env = dict(HOME=str(state), USER=os.environ["USER"], PATH="/usr/bin:/bin:/usr/sbin:/sbin", LIMA_HOME=str(home))
@@ -356,10 +356,11 @@ def run_project(action, revision="HEAD"):
 
 
 def project_step(action, commit):
-    if action == "check-updates":
+    board = "j575c" if action in ("studio-audit", "studio-updates") else "j773g"
+    if action in ("check-updates", "studio-updates"):
         if host_free() <= 23_000_000_000 + 2 * 2**30:
             sys.exit("Allow 2 GiB above the host storage limit for update checks")
-        return with_source(commit, "timeout 900 python3 -B dev/guest_updates.py", 925)
+        return with_source(commit, f"timeout 900 python3 -B dev/guest_updates.py --board {board}", 925)
     if action in ("m4-package", "m4-kit"):
         kit = action == "m4-kit"
         extension = "tar.gz" if kit else "deb"
@@ -376,12 +377,12 @@ def project_step(action, commit):
         print("Package:", target)
         print("Checksum:", target.name + ".sha256")
         return
-    if action in ("m4-test", "m4-fresh"):
+    if action in ("m4-test", "m4-fresh", "studio-test"):
         if action == "m4-fresh" and host_free() <= 23_000_000_000 + 5 * 2**30:
             sys.exit("Allow 5 GiB of temporary growth for fresh tools")
-        option = "--fresh-tools" if action == "m4-fresh" else ""
+        option = {"m4-fresh": "--fresh-tools", "studio-test": "--studio"}.get(action, "")
         return with_source(commit, f"timeout 1600 python3 -B tests/rehearse_m4.py {option}", 1630)
-    if action == "m4-audit":
+    if action in ("m4-audit", "studio-audit"):
         if host_free() <= 23_000_000_000 + 10 * 2**30:
             sys.exit("Allow 10 GiB of temporary growth above the host storage limit")
         return with_source(commit, """
@@ -391,8 +392,8 @@ def project_step(action, commit):
             timeout 120 python3 -m pip --isolated --disable-pip-version-check install --quiet --no-deps \
                 --require-hashes --only-binary :all: --platform any --no-compile --no-cache-dir \
                 --target "$work/readers" -r dev/m4-image-requirements.txt
-            PYTHONPATH="$work/readers" timeout 1800 python3 -B dev/m4_image.py --fetch --download --simulate --update --check-tools
-        """, 1960)
+            PYTHONPATH="$work/readers" timeout 1800 python3 -B dev/m4_image.py --board @BOARD@ --fetch --download --simulate --update --check-tools
+        """.replace("@BOARD@", board), 1960)
     if action == "verify":
         steps = ["smoke", "verify-tools", "stack-test", "desktop-test"]
         enabled = shell(f"if [[ -f /opt/google/chrome/.t3os-sha256 || -L {base}/node_modules ]]; then echo chrome; fi",
@@ -593,7 +594,10 @@ def main():
         "m4-test": "Rehearse the M4 user tools in temporary guest directories",
         "m4-tour": "Record a WebKit desktop demo from the packaged M4 candidate inside the VM",
         "m4-fresh": "Rehearse with a fresh download of the pinned runtimes in the VM",
-        "m4-audit": "Check the 2.88 GB image, runtime libraries, kernel and proposed package changes",
+        "m4-audit": "Audit the base M4 Mac mini image and package plan",
+        "studio-test": "Rehearse the Studio application profile in temporary guest directories",
+        "studio-audit": "Audit the M4 Max Studio image, boot files, kernel and package plan",
+        "studio-updates": "Check signed indexes, Studio kernel files and runtime pins",
         "smoke": "Run portable checks on committed HEAD",
         "stack-test": "Test the installed runtimes, doctor, Codex and local T3 server",
         "desktop-test": "Drive two installed browsers and check isolation and teardown",

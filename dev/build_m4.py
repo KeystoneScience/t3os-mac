@@ -16,7 +16,7 @@ from m4_platform import dependencies, source_version
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "LICENSE", "VERSION", "bin/t3os-doctor", "native/GUIDE.md",
-    "dev/m4", "dev/m4_report.py", "dev/m4_platform.py", "dev/m4_release.py", "dev/m4_elf.py", "dev/m4_runtime.py",
+    "dev/m4", "dev/m4_boards.py", "dev/m4_report.py", "dev/m4_platform.py", "dev/m4_release.py", "dev/m4_elf.py", "dev/m4_runtime.py",
     "dev/install_guest.py", "dev/guest_artifacts.py", "dev/guest-artifacts.json",
     "dev/vite_native.py", "dev/vite-native.json",
     "dev/playwright/package.json", "dev/playwright/package-lock.json",
@@ -62,7 +62,7 @@ def build(output):
             f"Package: t3os-m4\nVersion: {revision}\nArchitecture: arm64\n"
             "Maintainer: T3 OS M4 contributors <maintainers@example.invalid>\n"
             f"Depends: {', '.join(dependencies())}\n"
-            "Description: T3 OS agent environment for Aurora Ubuntu on the base M4 Mac mini\n"
+            "Description: T3 OS agent environment for Aurora Ubuntu on M4 Mac mini and M4 Max Mac Studio\n"
             " Experimental user tools. No installer scripts or boot configuration.\n")
         app = stage / "usr/lib/t3os-m4"
         for relative in package_files():
@@ -103,7 +103,8 @@ def build_kit(output):
                  "SHA256SUMS": (hashlib.sha256(payload).hexdigest() + "  t3os-m4.deb\n").encode(),
                  "README.md": (ROOT / "native/TESTING.md").read_bytes(),
                  "check.py": (ROOT / "dev/m4_report.py").read_bytes()}
-        for item in ("LICENSE", "VERSION", "dev/m4_platform.py", "dev/ubuntu_tools.py", "dev/ubuntu-tools.lock"):
+        for item in ("LICENSE", "VERSION", "dev/m4_boards.py", "dev/m4_platform.py",
+                     "dev/ubuntu_tools.py", "dev/ubuntu-tools.lock"):
             files[Path(item).name] = (ROOT / item).read_bytes()
         target = Path(tmp) / "kit"
         with target.open("xb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as compressed, \

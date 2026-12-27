@@ -13,6 +13,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import guest_artifacts
+from m4_boards import BOARDS, DEFAULT_BOARD
 import m4_platform
 import m4_release
 import m4_report
@@ -20,9 +21,11 @@ import m4_runtime as runtime
 
 
 def main():
-    parser = argparse.ArgumentParser(description="T3 OS user tools for Aurora Ubuntu on the base M4 Mac mini.")
+    parser = argparse.ArgumentParser(description="T3 OS user tools for Aurora Ubuntu on the M4 Mac mini and M4 Max Mac Studio.")
     verbs = parser.add_subparsers(required=True, dest="action")
-    verbs.add_parser("plan", help="show the pinned prerequisites without inspecting this computer")
+    plan = verbs.add_parser("plan", help="show the pinned prerequisites without inspecting this computer")
+    plan.add_argument("--board", choices=BOARDS, default=DEFAULT_BOARD,
+                      help="j773g for the base Mac mini (default), j575c for the M4 Max Mac Studio")
     verbs.add_parser("report", help="print a private-data-free prerequisite summary without activating tools")
     verbs.add_parser("check", help="check the running native system without making changes")
     check = verbs.add_parser("check-package", help="verify an application package and simulate its installation")
@@ -53,7 +56,8 @@ def main():
     if action == "plan":
         pins = guest_artifacts.plan("arm64")
         print(json.dumps({
-            "system": "Aurora Ubuntu 26.04 arm64", "board": m4_release.BOARD,
+            "system": "Aurora Ubuntu 26.04 arm64", "board": f"apple,{options.board}",
+            "chip": f"apple,{BOARDS[options.board]}",
             "profile": m4_release.PROFILE, "reference_build": m4_release.BUILD,
             "kernel_page_bytes": 16384, "hardware": "not checked",
             "packages": m4_platform.dependencies(),
@@ -65,7 +69,9 @@ def main():
         parser.error("run requires a command")
     recovery = action in ("status", "use", "doctor", "screen") or (
         action == "workspace" and options.args[:1] in (["list"], ["attach"], ["close"]))
-    base = m4_platform.native_base(strict=not recovery, require_tools=action != "check-package")
+    hardware = {}
+    base = m4_platform.native_base(strict=not recovery, require_tools=action != "check-package",
+                                   **({"progress": hardware} if action == "prepare" else {}))
     if action == "check-package":
         changes = m4_platform.check_install(options.file, options.sha256)
         print(f"Package checksum verified. The simulation selected {len(changes)} changes.")
@@ -84,7 +90,7 @@ def main():
         commit = runtime.source_commit()
     with runtime.lock(base, action):
         if action == "prepare":
-            runtime.prepare(base, commit, fetch=options.fetch_tools)
+            runtime.prepare(base, commit, fetch=options.fetch_tools, board=hardware["board"])
             vite = guest_artifacts.plan("arm64")["vp"]["version"]
             if not (base / "state/vite-plus" / vite).is_dir():
                 print("Vite+ needs initialization. Run t3os-m4 prepare --fetch-tools before using vp.", file=sys.stderr)

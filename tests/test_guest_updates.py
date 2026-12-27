@@ -96,6 +96,17 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             updates.m4_apt.source_definition("aurora", "amd64")
 
+    def test_aurora_kernel_is_checked_for_the_selected_board(self):
+        for board in ("j773g", "j575c"):
+            with self.subTest(board=board), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(updates.m4_release, "read_small", return_value=b"YWJj"), \
+                    patch.object(updates.m4_apt, "signed_index") as index, \
+                    patch.object(updates.m4_apt, "feed_kernel", return_value="7.3.0-12-aurora"), \
+                    patch.object(updates.m4_apt, "inspect_update", autospec=True) as inspect:
+                updates.check_packages(Path(tmp), "arm64", "aurora", board)
+                inspect.assert_called_once_with(Path(tmp, "arm64-aurora/apt"), index.return_value,
+                                                "7.3.0-12-aurora", board=board)
+
     def test_no_package_download_after_untrusted_index(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(updates.shutil, "copyfile"), \
                 patch.object(updates.m4_release, "read_small", return_value=b"YWJj"), \
